@@ -1,0 +1,6 @@
+{
+  "name": "Blacklake Tape 1986",
+  "description": "A first-person monochrome 1980s VHS psychological horror game set inside an abandoned lakeside sanatorium and its flooded basement, powered by binaural spatial audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

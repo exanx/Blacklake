@@ -1,0 +1,202 @@
+export type ZoneId =
+  | 'gatehouse'
+  | 'graveyard'
+  | 'reception'
+  | 'cells'
+  | 'infirmary'
+  | 'hydrotherapy'
+  | 'basement'
+  | 'vault'
+  | 'sewer';
+
+export type FloorSurface = 'gravel' | 'wood' | 'tile' | 'water' | 'concrete';
+
+export type EndingId = 'witness' | 'bad_death';
+
+export type DifficultyMode = 'easy' | 'normal' | 'hard';
+
+export type TouchControlMode = 'auto' | 'on' | 'off';
+
+export type MutantState =
+  | 'idle'
+  | 'aggressive'
+  | 'disoriented'
+  | 'sewer_pursuit';
+
+export type InteractableKind =
+  | 'tape'
+  | 'note'
+  | 'battery'
+  | 'item'
+  | 'door'
+  | 'swing_door'
+  | 'locker'
+  | 'keypad'
+  | 'breaker'
+  | 'valve'
+  | 'headstone'
+  | 'crypt_altar'
+  | 'master_deck'
+  | 'sound_overload'
+  | 'sewer_exit'
+  | 'sewer_ladder'
+  | 'tomb_lock'
+  | 'pier_boat'
+  | 'grave_marker'
+  | 'light_switch';
+
+export interface TapeRecord {
+  id: string;
+  number: string;
+  title: string;
+  timestamp: string;
+  durationLabel: string;
+  durationSeconds: number;
+  zone: ZoneId;
+  visualDescription: string;
+  transcript: string[];
+  clueHighlight: string;
+}
+
+export interface NoteRecord {
+  id: string;
+  code: string;
+  title: string;
+  author: string;
+  date: string;
+  zone: ZoneId;
+  body: string[];
+  clueHighlight?: string;
+  schematicLines?: string[];
+}
+
+export interface ChapterCardData {
+  number: string;
+  title: string;
+  subtitle: string;
+}
+
+export interface GameSettings {
+  difficulty: DifficultyMode;
+  touchControls: TouchControlMode;
+  masterVolume: number;
+  mouseSensitivity: number;
+  vhsGrain: number;
+  reducedFlash: boolean;
+  showControlsHint: boolean;
+}
+
+export interface SaveData {
+  zone: ZoneId;
+  playerPos: [number, number, number];
+  yaw: number;
+  pitch: number;
+  battery: number;
+  sanity: number;
+  spareCells: number;
+  elapsedTapeSeconds: number;
+  flashlightOn: boolean;
+  nightVisionOn: boolean;
+  escapeTimer: number;
+  collectedTapes: string[];
+  watchedTapes: string[];
+  collectedNotes: string[];
+  inventoryItems: string[];
+  unlockedDoors: string[];
+  solvedPuzzles: string[];
+  visitedChapters: ZoneId[];
+  breakerState: [boolean, boolean, boolean];
+  wardBreakerState?: [boolean, boolean, boolean];
+  activeLightSwitches?: string[];
+  valveProgress: number;
+  scaresEndured: number;
+  escapeActive: boolean;
+  cctvActivated?: boolean;
+  soundOverloadDone?: boolean;
+  graveyardEscapeActive?: boolean;
+  subBasementIncidentDone?: boolean;
+  completed: boolean;
+  directorsPass: boolean;
+  difficulty?: DifficultyMode;
+  endingId?: EndingId;
+}
+
+export interface OnboardingTipData {
+  stepLabel: string;
+  title: string;
+  detail: string;
+}
+
+export interface HudSnapshot {
+  isPlaying: boolean;
+  isPaused: boolean;
+  pointerLocked: boolean;
+  zone: ZoneId;
+  zoneTitle: string;
+  battery: number;
+  sanity: number;
+  spareCells: number;
+  flashlightOn: boolean;
+  nightVisionOn: boolean;
+  isHiding: boolean;
+  directorsPass: boolean;
+  zoomLevel: number;
+  stamina: number;
+  elapsedTapeSeconds: number;
+  targetPrompt: string | null;
+  targetSubPrompt: string | null;
+  objectiveWhisper: string;
+  whisperText: string | null;
+  tension: number;
+  escapeActive: boolean;
+  escapeTimer: number;
+  cctvActivated: boolean;
+  soundOverloadActive: boolean;
+  soundOverloadTimer: number;
+  soundOverloadDone: boolean;
+  vaultBreachAwaitingTurn?: boolean;
+  mutantState: MutantState;
+  graveyardEscapeActive: boolean;
+  boatDeparting?: boolean;
+  collectedTapesCount: number;
+  collectedNotesCount: number;
+  scaresEndured: number;
+  cutBanner: string | null;
+  prologueActive: boolean;
+  prologueCaption: string | null;
+  chapterCard: ChapterCardData | null;
+  blackoutBanner: string | null;
+  onboardingTip: OnboardingTipData | null;
+  isReloadingBattery: boolean;
+  batteryReloadProgress: number;
+  difficulty: DifficultyMode;
+  irUnlocked: boolean;
+}
+
+export type ActiveModal =
+  | { type: 'none' }
+  | { type: 'pause' }
+  | { type: 'settings' }
+  | { type: 'tape_deck'; initialTapeId?: string }
+  | { type: 'archive'; initialNoteId?: string }
+  | { type: 'keypad'; puzzleId: string; label: string; expectedCode: string; hint: string }
+  | { type: 'tomb_lock'; puzzleId: string; hint: string }
+  | {
+      type: 'breaker';
+      puzzleId: string;
+      title?: string;
+      description?: string;
+      solution?: [boolean, boolean, boolean];
+      energizedLabel?: string;
+      offlineLabel?: string;
+    }
+  | { type: 'death'; reason: string; fromOverloadTimeout: boolean }
+  | {
+      type: 'ending';
+      endingId: EndingId;
+      tapesFound: number;
+      notesFound: number;
+      tasksCompleted: number;
+      timeSeconds: number;
+      scaresEndured: number;
+    };
