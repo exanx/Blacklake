@@ -556,7 +556,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           className="inline-flex items-center justify-center gap-2 border border-white/25 bg-black px-4 py-2.5 text-sm text-white hover:border-white"
         >
           <FileText className="h-4 w-4" />
-          Clinical Notes &amp; Map
+          Case Notes &amp; Map
         </button>
         <button
           type="button"
@@ -755,9 +755,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </label>
 
-          <label className="block space-y-1.5">
+          <label
+            className={`block space-y-1.5 ${
+              directorsPass && settings.rawVisuals ? 'opacity-45' : ''
+            }`}
+          >
             <div className="flex justify-between font-mono-osd text-xs">
-              <span>VHS Magnetic Grain</span>
+              <span>
+                VHS Magnetic Grain
+                {directorsPass && settings.rawVisuals ? ' (Off in Raw Mode)' : ''}
+              </span>
               <span>{Math.round(settings.vhsGrain * 100)}%</span>
             </div>
             <input
@@ -765,13 +772,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               min={0.2}
               max={1.4}
               step={0.05}
+              disabled={directorsPass && settings.rawVisuals}
               value={settings.vhsGrain}
               onChange={(e) => onChange({ ...settings, vhsGrain: Number(e.target.value) })}
-              className="w-full accent-white"
+              className="w-full accent-white disabled:cursor-not-allowed"
             />
           </label>
 
-          <label className="flex items-center justify-between border-t border-white/10 pt-3">
+          <label
+            className={`flex items-center justify-between border-t border-white/10 pt-3 ${
+              directorsPass && settings.rawVisuals ? 'opacity-45' : ''
+            }`}
+          >
             <div>
               <div className="text-sm font-medium text-white">Reduced Flash &amp; Camera Jolt</div>
               <div className="text-xs text-neutral-400">
@@ -781,10 +793,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <input
               type="checkbox"
               checked={settings.reducedFlash}
+              disabled={directorsPass && settings.rawVisuals}
               onChange={(e) => onChange({ ...settings, reducedFlash: e.target.checked })}
               className="h-4 w-4 accent-white"
             />
           </label>
+
+          {directorsPass && (
+            <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-3.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-sm font-medium text-white">
+                  <span>Raw Realistic Visuals</span>
+                  <span className="border border-white/25 px-1.5 py-0.5 font-mono-osd text-[10px] text-neutral-300">
+                    DIR PASS
+                  </span>
+                </div>
+                <div className="mt-0.5 text-xs text-neutral-400">
+                  Disables VHS filter, scanlines, lens distortion, glitch tears &amp; HUD overlays for crisp full-color 3D
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.rawVisuals}
+                onClick={() => onChange({ ...settings, rawVisuals: !settings.rawVisuals })}
+                className={`border px-3 py-1.5 font-mono-osd text-xs transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-white ${
+                  settings.rawVisuals
+                    ? 'border-white bg-white font-semibold text-black hover:bg-neutral-200'
+                    : 'border-white/30 bg-black text-neutral-200 hover:border-white hover:text-white'
+                }`}
+              >
+                {settings.rawVisuals ? 'ON · RAW' : 'OFF · VHS'}
+              </button>
+            </div>
+          )}
 
           <div className="space-y-2.5 border-t border-white/10 pt-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -852,7 +894,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 };
 
 /* ============================================================================
-   5. ENDING MODAL
+   5. ENDING MODAL (ARCHIVAL POLICE REPORT EPILOGUE)
 ============================================================================ */
 interface EndingModalProps {
   endingId: EndingId;
@@ -861,6 +903,7 @@ interface EndingModalProps {
   tasksCompleted: number;
   timeSeconds: number;
   scaresEndured: number;
+  mutantDead: boolean;
   onRestart: () => void;
   onExitToTitle: () => void;
 }
@@ -872,12 +915,15 @@ export const EndingModal: React.FC<EndingModalProps> = ({
   tasksCompleted,
   timeSeconds,
   scaresEndured,
+  mutantDead,
   onRestart,
   onExitToTitle,
 }) => {
   const mins = Math.floor(timeSeconds / 60);
   const secs = String(timeSeconds % 60).padStart(2, '0');
   const ending = ENDINGS[endingId];
+  const isWitness = endingId === 'witness';
+  const allTapesCollected = tapesFound >= TAPES.length;
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/95 p-3 sm:p-6 text-[#f2f2f2]">
@@ -891,6 +937,80 @@ export const EndingModal: React.FC<EndingModalProps> = ({
         <p className="text-sm leading-relaxed text-neutral-300">
           {ending.epilogue}
         </p>
+
+        {isWitness && (
+          <div className="border border-white/25 bg-black p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-2.5 font-mono-osd text-[11px] tracking-wider text-neutral-300">
+              <span>STATE BUREAU ARCHIVAL DOSSIER · CASE #BL-1986-0803</span>
+              <span className="text-white">EVIDENCE VERIFIED ({tapesFound}/{TAPES.length} REELS)</span>
+            </div>
+
+            <div className="space-y-2 text-xs leading-relaxed text-neutral-300">
+              <p>
+                <span className="font-mono-osd text-white">OFFICIAL INQUIRY &amp; RAID:</span>{' '}
+                Officer Matthew Riverston surrendered the dubbed Incident 408 master recording and
+                recovered VHS reels at 06:14 hrs. A joint state task force raided Blacklake Island at
+                dawn, seizing Dr. E. Mercer’s sealed chemical compound ledgers from 1981–1985 and
+                indicting surviving administrative directors for unlawful human experimentation.
+              </p>
+              <p>
+                <span className="font-mono-osd text-white">SPECIMEN #408 DISPOSITION:</span>{' '}
+                {mutantDead
+                  ? 'Forensic teams recovered the deceased body of Subject #408 from the flooded south storm culvert—confirming lethal .38 Special wounds, severe chemical necrosis, and years of forced compound injections.'
+                  : 'Containment sweeps sealed the flooded storm culvert pending deep-tunnel clearance.'}
+              </p>
+            </div>
+
+            <div className="border-t border-white/15 pt-3 space-y-2">
+              <div className="font-mono-osd text-[11px] tracking-wider text-neutral-400">
+                ORIGINAL INVESTIGATION TEAM — FINAL FATE ROSTER (JULY 13, 1986)
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 font-mono-osd text-[11px]">
+                <div className="border border-white/15 bg-[#0b0b0b] p-2.5">
+                  <div className="text-white font-semibold">MARK FROST · TEAM LEADER</div>
+                  <div className="mt-0.5 text-neutral-400">
+                    Deceased — ambushed by Subject #408 during final regroup sweep.
+                  </div>
+                </div>
+                <div className="border border-white/15 bg-[#0b0b0b] p-2.5">
+                  <div className="text-white font-semibold">JANE AURELIA · INVESTIGATOR</div>
+                  <div className="mt-0.5 text-neutral-400">
+                    Deceased — last recorded on Tape 06 fleeing sub-basement after finding Mark.
+                  </div>
+                </div>
+                <div className="border border-white/15 bg-[#0b0b0b] p-2.5">
+                  <div className="text-white font-semibold">CHARLES BARON · INVESTIGATOR</div>
+                  <div className="mt-0.5 text-neutral-400">
+                    Deceased — cut off with Luke in North Sector; radio &amp; camcorder dropped.
+                  </div>
+                </div>
+                <div className="border border-white/15 bg-[#0b0b0b] p-2.5">
+                  <div className="text-white font-semibold">LUKE THOMAS · INVESTIGATOR</div>
+                  <div className="mt-0.5 text-neutral-400">
+                    Deceased — vanished alongside Charles in Detention / Sub-Basement sector.
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {allTapesCollected ? (
+              <div className="border border-white/40 bg-[#0d0d0d] p-3 font-mono-osd text-[11px] leading-relaxed text-neutral-200">
+                <div className="font-semibold text-white">
+                  {TAPES.length}/{TAPES.length} COMPLETE REEL ADDENDUM — FULL CONVICTION UNLOCKED
+                </div>
+                <p className="mt-1 text-neutral-300">
+                  With all {TAPES.length} camcorder tapes recovered intact, prosecutors matched every timestamped
+                  voice, crypt seal, Second Floor compound log, and sub-basement reel—securing permanent closure of the
+                  Blacklake Foundation and full posthumous honors for Frost, Aurelia, Baron, and Thomas.
+                </p>
+              </div>
+            ) : (
+              <div className="border border-white/15 bg-[#0a0a0a] p-2.5 font-mono-osd text-[11px] text-neutral-400">
+                COLLECT ALL {TAPES.length}/{TAPES.length} TAPES TO UNLOCK THE FULL FORENSIC CONVICTION ADDENDUM ({tapesFound}/{TAPES.length} RECOVERED).
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-4 border-y border-white/15 py-4 font-mono-osd sm:grid-cols-5">
           <div>
@@ -945,6 +1065,7 @@ export const EndingModal: React.FC<EndingModalProps> = ({
 interface DeathModalProps {
   reason: string;
   fromOverloadTimeout: boolean;
+  fromMutantKill?: boolean;
   onRetry: () => void;
   onExitToTitle: () => void;
 }
@@ -952,21 +1073,26 @@ interface DeathModalProps {
 export const DeathModal: React.FC<DeathModalProps> = ({
   reason,
   fromOverloadTimeout,
+  fromMutantKill = false,
   onRetry,
   onExitToTitle,
 }) => (
   <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/95 p-3 sm:p-6 text-[#f2f2f2]">
     <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto vhs-scroll border border-white/35 bg-[#080808] p-5 sm:p-8 space-y-5 sm:space-y-6">
       <div className="font-mono-osd text-xs tracking-widest text-neutral-400">
-        {fromOverloadTimeout ? 'TIMER EXPIRED // ACOUSTIC FAILURE' : 'TAPE SEVERED // SUBJECT CAUGHT'}
+        {fromMutantKill
+          ? 'SUBJECT #408 // RUN TERMINATED — FULL RESET'
+          : fromOverloadTimeout
+            ? 'CASSETTE JAM // BREACH FAILURE'
+            : 'TAPE SEVERED // SUBJECT CAUGHT'}
       </div>
       <h2 className="font-display text-3xl sm:text-4xl font-semibold text-white">Signal Terminated</h2>
       <p className="text-sm leading-relaxed text-neutral-300">{reason}</p>
 
       <div className="border-y border-white/15 py-3 font-mono-osd text-xs text-neutral-400">
-        {fromOverloadTimeout
-          ? 'Tip: As soon as Subject #408 breaches the CCTV Screening Room, sprint to the East Acoustic Rack and press SOUND ON / MAX VOLUME before 10.0s expires.'
-          : 'Tip: Sprint (Shift) down the flooded storm sewer to reach the exit ladder. At least 8 of 10 VHS tapes must be collected to unseal the overhead manhole grate.'}
+        {fromMutantKill
+          ? 'Tip: Listen for Subject #408’s escalating breathing and wet scrapes. When it crouches and shrieks, sidestep or sprint perpendicular out of its lunge lane, burn it with light [F/T], mask scent [C], or fire your .38 [G].'
+          : 'Tip: Aim directly at the jammed North Projection Screen to record Incident 408, keep your .38 loaded [X] to drive Subject #408 back in CCTV & finish it in the Storm Sewer, and use deodorant [C] or lit rooms to evade it in the dark.'}
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
@@ -976,7 +1102,7 @@ export const DeathModal: React.FC<DeathModalProps> = ({
           className="inline-flex items-center gap-2 border border-white bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-neutral-200"
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          Retry Checkpoint
+          {fromMutantKill ? 'Restart Run (Gatehouse)' : 'Retry Checkpoint'}
         </button>
         <button
           type="button"

@@ -12,8 +12,10 @@ import {
   REQUIRED_TAPES_FOR_GOOD_ENDING,
   SAVE_STORAGE_KEY,
   TAPES,
+  ZONE_METADATA,
 } from './storyData';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
+import { MUTANT_BODY_RADIUS, MutantNavGrid, NavPoint } from './mutantNav';
 import { SurgeryVideoController } from './surgeryVideo';
 import {
   ActiveModal,
@@ -25,6 +27,7 @@ import {
   MutantState,
   OnboardingTipData,
   SaveData,
+  VaultClimaxStage,
   ZoneId,
 } from './types';
 import { VhsRenderPipeline } from './vhsRenderer';
@@ -66,6 +69,8 @@ export class GameEngine {
   private readonly camcorderSpot: THREE.SpotLight;
   private readonly camcorderSpillSpot: THREE.SpotLight;
   private readonly camcorderFillLight: THREE.PointLight;
+  private readonly heavyTorchSpot: THREE.SpotLight;
+  private readonly heavyTorchSpill: THREE.SpotLight;
   private readonly camcorderTarget = new THREE.Object3D();
   private readonly ambientLight: THREE.HemisphereLight;
   private readonly outdoorEnvironment: THREE.Texture;
@@ -117,8 +122,10 @@ export class GameEngine {
   private readonly batteryReloadDuration = 2.5;
   private batteryReloadStartPct = 0;
   private preReloadFlashlight = true;
+  private preReloadHeavyTorch = false;
   private preReloadNightVision = false;
   private flashlightOn = true;
+  private heavyTorchOn = false;
   private nightVisionOn = false;
   private zoomLevel = 1.0;
   private targetZoom = 1.0;
@@ -153,13 +160,86 @@ export class GameEngine {
   private soundOverloadTimer = 10.0;
   private soundOverloadLastWholeSec = 10;
   private soundOverloadDone = false;
+  private vaultStage: VaultClimaxStage = 'idle';
+  private screenDubProgress = 0;
+  private screenAimLocked = false;
+  private screenDubTickAccum = 0;
+  private vaultBossHp = 4;
+  private readonly vaultBossMaxHp = 4;
+  private sewerBossHp = 3;
+  private readonly sewerBossMaxHp = 3;
+  private mutantDead = false;
   private mutantState: MutantState = 'idle';
   private mutantPos = new THREE.Vector3(0, 0, 14);
   private mutantStepTimer = 0;
+  private mutantBreathTimer = 1.6;
+  private mutantHuntUnlocked = false;
+  private mutantVentCooldown = 0;
+  private mutantLightExposure = 0;
+  private mutantCrawlMaulCooldown = 0;
+  private mutantPatrolTarget = new THREE.Vector3(0, 0, 0);
+  private mutantRetreatTarget = new THREE.Vector3(0, 0, 0);
+  private mutantPatrolPhaseTimer = 0;
+  private mutantSubMode:
+    | 'patrol'
+    | 'investigate_noise'
+    | 'investigate_deodorant'
+    | 'stalk_scent'
+    | 'search_locker' = 'patrol';
+  private mutantSearchLocker: HidingLocker | null = null;
+  private mutantSearchTimer = 0;
+  private readonly mutantNavGrid = new MutantNavGrid();
+  private mutantPath: NavPoint[] = [];
+  private mutantPathIndex = 0;
+  private mutantPathRepathTimer = 0;
+  private mutantPathGoalKey = '';
+  private mutantStuckProgressTimer = 0;
+  private mutantLastProgressPos = new THREE.Vector3();
+  private mutantHeadingYaw = 0;
+  private mutantAttackPhase: 'none' | 'windup' | 'lunge' | 'recover' = 'none';
+  private mutantAttackTimer = 0;
+  private mutantAttackTotal = 0;
+  private mutantAttackCooldown = 0;
+  private mutantLungeDirX = 0;
+  private mutantLungeDirZ = 1;
+  private mutantLungeHitApplied = false;
+  private mutantLungeWallCrash = false;
+  private crucifixWardCooldown = 0;
+  private noiseImpulses: Array<{ x: number; z: number; radius: number; time: number }> = [];
+  private deodorantSprays = 1;
+  private scentMaskTimer = 0;
+  private scentTrailAccum = 0;
+  private playerScentTrail: Array<{ x: number; z: number; time: number; masked: boolean }> = [];
+  private deodorantClouds: Array<{
+    x: number;
+    z: number;
+    radius: number;
+    remaining: number;
+    decalMesh: THREE.Mesh;
+  }> = [];
+  private deodorantPuffs: Array<{
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    life: number;
+    maxLife: number;
+  }> = [];
+  private readonly deodorantDecalGeo = new THREE.CircleGeometry(0.68, 16);
+  private readonly deodorantPuffGeo = new THREE.SphereGeometry(0.11, 6, 5);
+  private readonly deodorantSprayGroup = new THREE.Group();
   private sewerSealedDeathTimer = 0;
   private graveyardEscapeActive = false;
   private boatDepartureActive = false;
   private boatDepartureTimer = 0;
+  private elevatorRideActive = false;
+  private elevatorRideTimer = 0;
+  private elevatorRideDirection: 'up' | 'down' = 'up';
+  private elevatorRideTargetZone: ZoneId = 'second_floor';
+  private elevatorRideSwapped = false;
+  private elevatorGateSoundPlayed = false;
+  private elevatorHumSoundPlayed = false;
+  private elevatorChimeSoundPlayed = false;
   private subBasementIncidentDone = false;
   private pendingTape05Incident = false;
   private tape05IncidentPhase: 'none' | 'flicker' | 'approach' = 'none';
@@ -173,6 +253,22 @@ export class GameEngine {
   private directorsPass = false;
   private pendingGateTransitionTimer = 0;
   private autosaveAccum = 0;
+
+  // Officer Matthew Riverston's .38 Service Revolver (Tactical Stun Weapon)
+  private revolverAmmo = 3;
+  private readonly revolverMax = 6;
+  private revolverReserve = 2;
+  private revolverReloading = false;
+  private revolverReloadTimer = 0;
+  private readonly revolverReloadDuration = 1.45;
+  private revolverShotCooldown = 0;
+  private muzzleFlashTimer = 0;
+  private recoilKick = 0;
+  private mutantStunTimer = 0;
+  private readonly revolverGroup: THREE.Group;
+  private readonly muzzleFlashLight: THREE.PointLight;
+  private readonly muzzleFlashMesh: THREE.Mesh;
+  private readonly revolverDisposables: Array<{ dispose: () => void }> = [];
 
   // Narrative & Feedback Overlays
   private prologueActive = false;
@@ -309,6 +405,31 @@ export class GameEngine {
     this.camcorderFillLight = new THREE.PointLight(0xfff2dd, 0.95, 5.5, 1.7);
     this.scene.add(this.camcorderFillLight);
 
+    // Recoverable Heavy Searchlight Torch (dedicated Q toggle, long-throw wide flood)
+    this.heavyTorchSpot = new THREE.SpotLight(
+      0xfff8ec,
+      0,
+      78,
+      Math.PI / 2.25,
+      0.65,
+      0.92
+    );
+    this.heavyTorchSpot.castShadow = false;
+    this.heavyTorchSpot.target = this.camcorderTarget;
+    this.scene.add(this.heavyTorchSpot);
+
+    this.heavyTorchSpill = new THREE.SpotLight(
+      0xf4efe4,
+      0,
+      32,
+      Math.PI / 1.75,
+      0.94,
+      1.15
+    );
+    this.heavyTorchSpill.castShadow = false;
+    this.heavyTorchSpill.target = this.camcorderTarget;
+    this.scene.add(this.heavyTorchSpill);
+
     // Entity silhouette + dedicated 3D Mutant creature
     this.entityGroup = buildStalkerEntity();
     this.entityGroup.visible = false;
@@ -317,10 +438,19 @@ export class GameEngine {
     this.mutantGroup = buildMutantEntity();
     this.mutantGroup.visible = false;
     this.scene.add(this.mutantGroup);
+    this.scene.add(this.deodorantSprayGroup);
 
     this.surgeryVideo = new SurgeryVideoController(
       this.renderer.capabilities.getMaxAnisotropy()
     );
+
+    const revBuild = this.buildRevolverViewModel();
+    this.revolverGroup = revBuild.group;
+    this.muzzleFlashLight = revBuild.flashLight;
+    this.muzzleFlashMesh = revBuild.flashMesh;
+    this.revolverGroup.visible = false;
+    this.camera.add(this.revolverGroup);
+    this.scene.add(this.camera);
 
     // Load preview backdrop zone (Gatehouse)
     this.loadZone('gatehouse', false);
@@ -437,6 +567,10 @@ export class GameEngine {
       return;
     }
 
+    if (this.elevatorRideActive || this.boatDepartureActive || this.pendingGateTransitionTimer > 0) {
+      return;
+    }
+
     if (e.button === 0) {
       if (!this.pointerLocked) {
         this.requestPointerLock();
@@ -455,7 +589,7 @@ export class GameEngine {
   };
 
   private handleMouseMove = (e: MouseEvent) => {
-    if (!this.isPlaying || this.isPaused || this.prologueActive) return;
+    if (!this.isPlaying || this.isPaused || this.prologueActive || this.elevatorRideActive) return;
     const sens = 0.0021 * this.settings.mouseSensitivity;
     let dx = 0;
     let dy = 0;
@@ -496,7 +630,7 @@ export class GameEngine {
     this.keys.add(e.code);
 
     if (e.code === 'Escape') {
-      if (this.boatDepartureActive || this.pendingGateTransitionTimer > 0) return;
+      if (this.boatDepartureActive || this.elevatorRideActive || this.pendingGateTransitionTimer > 0) return;
       if (!this.isPaused) {
         this.setPaused(true);
         this.callbacks.onOpenModal({ type: 'pause' });
@@ -512,7 +646,7 @@ export class GameEngine {
       return;
     }
 
-    if (this.boatDepartureActive || this.pendingGateTransitionTimer > 0) return;
+    if (this.boatDepartureActive || this.elevatorRideActive || this.pendingGateTransitionTimer > 0) return;
 
     if (e.code === 'Tab' || e.code === 'KeyT') {
       e.preventDefault();
@@ -536,12 +670,20 @@ export class GameEngine {
 
     if (e.code === 'KeyF') {
       this.toggleFlashlight();
+    } else if (e.code === 'KeyQ') {
+      this.toggleHeavyTorch();
     } else if (e.code === 'KeyN') {
       this.toggleNightVision();
     } else if (e.code === 'KeyZ') {
       this.toggleZoom();
     } else if (e.code === 'KeyR') {
       this.reloadBatteryCell();
+    } else if (e.code === 'KeyG') {
+      this.fireRevolver();
+    } else if (e.code === 'KeyX') {
+      this.reloadRevolver();
+    } else if (e.code === 'KeyC') {
+      this.sprayDeodorant();
     } else if (e.code === 'KeyE' || e.code === 'Space') {
       this.triggerPrimaryInteract();
     }
@@ -602,8 +744,42 @@ export class GameEngine {
     this.emitHud();
   }
 
+  public toggleHeavyTorch(): void {
+    if (!this.isPlaying || this.isPaused || this.pendingGateTransitionTimer > 0) return;
+    if (!this.directorsPass && !this.inventoryItems.has('item_heavy_torch')) {
+      this.audio.playUiSound('locked');
+      this.showWhisper('Find the Heavy Searchlight Torch in the Detention Supply Cage first.');
+      this.emitHud();
+      return;
+    }
+    if (this.batteryReloading) {
+      this.audio.playUiSound('locked');
+      this.showWhisper('Swapping battery cell — wait a moment.');
+      this.emitHud();
+      return;
+    }
+    if (this.tape05IncidentPhase === 'flicker' || this.lightLockoutTimer > 0) {
+      this.heavyTorchOn = false;
+      this.audio.playUiSound('locked');
+      this.showWhisper('Camcorder optics overloaded — wait a moment.');
+      this.emitHud();
+      return;
+    }
+    if (this.directorsPass || this.battery > 0) {
+      this.heavyTorchOn = !this.heavyTorchOn;
+      this.audio.playUiSound('flashlight_toggle');
+      this.saveCheckpoint();
+    } else {
+      this.heavyTorchOn = false;
+      this.audio.playUiSound('locked');
+      this.showWhisper('Battery depleted. Reload a spare cell.');
+    }
+    this.emitHud();
+  }
+
   private isIrUnlocked(): boolean {
     return (
+      this.directorsPass ||
       this.visitedChapters.has('reception') ||
       this.graveyardEscapeActive ||
       (this.zoneId !== 'gatehouse' && this.zoneId !== 'graveyard')
@@ -654,6 +830,402 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private buildRevolverViewModel(): {
+    group: THREE.Group;
+    flashLight: THREE.PointLight;
+    flashMesh: THREE.Mesh;
+  } {
+    const group = new THREE.Group();
+    group.position.set(0.24, -0.22, -0.44);
+    group.rotation.set(0, 0.08, 0);
+
+    const gunSteelMat = new THREE.MeshStandardMaterial({
+      color: 0x3b3e42,
+      roughness: 0.38,
+      metalness: 0.85,
+    });
+    const darkMetalMat = new THREE.MeshStandardMaterial({
+      color: 0x1d1e20,
+      roughness: 0.45,
+      metalness: 0.8,
+    });
+    const walnutMat = new THREE.MeshStandardMaterial({
+      color: 0x3a2314,
+      roughness: 0.78,
+      metalness: 0.06,
+    });
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0xfff3d4,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    this.revolverDisposables.push(gunSteelMat, darkMetalMat, walnutMat, flashMat);
+
+    const addPart = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => {
+      this.revolverDisposables.push(geo);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, ry, rz);
+      group.add(mesh);
+      return mesh;
+    };
+
+    // Frame & top strap
+    addPart(new THREE.BoxGeometry(0.032, 0.044, 0.115), gunSteelMat, 0, 0.015, -0.02);
+    // Snub barrel + underlug
+    addPart(new THREE.CylinderGeometry(0.011, 0.012, 0.115, 10), gunSteelMat, 0, 0.028, -0.125, Math.PI / 2, 0, 0);
+    addPart(new THREE.BoxGeometry(0.016, 0.015, 0.095), darkMetalMat, 0, 0.015, -0.118);
+    // Front blade sight
+    addPart(new THREE.BoxGeometry(0.004, 0.01, 0.012), darkMetalMat, 0, 0.042, -0.172);
+    // Fluted .38 cylinder
+    addPart(new THREE.CylinderGeometry(0.022, 0.022, 0.046, 12), darkMetalMat, 0, 0.02, -0.038, Math.PI / 2, 0, 0);
+    // Spur hammer
+    addPart(new THREE.BoxGeometry(0.009, 0.018, 0.018), darkMetalMat, 0, 0.04, 0.032, -0.45, 0, 0);
+    // Trigger guard & trigger
+    addPart(new THREE.TorusGeometry(0.016, 0.0035, 6, 12), darkMetalMat, 0, -0.014, -0.015, 0, Math.PI / 2, 0);
+    // Checkered walnut revolver grip
+    addPart(new THREE.BoxGeometry(0.028, 0.092, 0.044), walnutMat, 0, -0.044, 0.04, 0.34, 0, 0);
+
+    const flashGeo = new THREE.OctahedronGeometry(0.048, 0);
+    this.revolverDisposables.push(flashGeo);
+    const flashMesh = new THREE.Mesh(flashGeo, flashMat);
+    flashMesh.position.set(0, 0.032, -0.205);
+    flashMesh.scale.set(1.0, 1.0, 1.8);
+    flashMesh.visible = false;
+    group.add(flashMesh);
+
+    const flashLight = new THREE.PointLight(0xffebc8, 0, 14, 1.5);
+    flashLight.position.set(0, 0.04, -0.22);
+    group.add(flashLight);
+
+    return { group, flashLight, flashMesh };
+  }
+
+  private hasWallOcclusion(targetX: number, targetZ: number): boolean {
+    if (!this.currentZone) return false;
+    const x0 = this.playerPos.x;
+    const z0 = this.playerPos.z;
+    const dx = targetX - x0;
+    const dz = targetZ - z0;
+    for (const col of this.currentZone.colliders) {
+      if (!col.active) continue;
+      let tmin = 0.05;
+      let tmax = 0.94;
+      if (Math.abs(dx) < 1e-6) {
+        if (x0 < col.minX || x0 > col.maxX) continue;
+      } else {
+        const inv = 1 / dx;
+        let t1 = (col.minX - x0) * inv;
+        let t2 = (col.maxX - x0) * inv;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        tmin = Math.max(tmin, t1);
+        tmax = Math.min(tmax, t2);
+        if (tmin > tmax) continue;
+      }
+      if (Math.abs(dz) < 1e-6) {
+        if (z0 < col.minZ || z0 > col.maxZ) continue;
+      } else {
+        const inv = 1 / dz;
+        let t1 = (col.minZ - z0) * inv;
+        let t2 = (col.maxZ - z0) * inv;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        tmin = Math.max(tmin, t1);
+        tmax = Math.min(tmax, t2);
+        if (tmin > tmax) continue;
+      }
+      if (tmin <= tmax) return true;
+    }
+    return false;
+  }
+
+  public fireRevolver(): void {
+    if (
+      !this.isPlaying ||
+      this.isPaused ||
+      this.prologueActive ||
+      this.boatDepartureActive ||
+      this.elevatorRideActive ||
+      this.pendingGateTransitionTimer > 0
+    ) {
+      return;
+    }
+    this.audio.resume();
+    if (this.activeLocker) {
+      this.showWhisper('Cannot fire service revolver inside a steel locker.');
+      return;
+    }
+    if (this.revolverReloading || this.batteryReloading) {
+      return;
+    }
+    if (this.revolverShotCooldown > 0) {
+      return;
+    }
+    if (this.directorsPass && this.revolverAmmo <= 0) {
+      this.revolverAmmo = this.revolverMax;
+    }
+    if (this.revolverAmmo <= 0) {
+      this.audio.playUiSound('revolver_empty');
+      this.revolverShotCooldown = 0.28;
+      this.showWhisper(
+        this.revolverReserve > 0
+          ? 'Cylinder empty — press X to reload .38 Special rounds.'
+          : 'No .38 Special rounds left! Search desks and lockers for ammo.'
+      );
+      this.emitHud();
+      return;
+    }
+
+    if (this.directorsPass) {
+      this.revolverAmmo = this.revolverMax;
+      this.revolverReserve = Math.max(99, this.revolverReserve);
+    } else {
+      this.revolverAmmo -= 1;
+    }
+    this.revolverShotCooldown = 0.42;
+    this.muzzleFlashTimer = 0.075;
+    this.recoilKick = 1.0;
+    this.manualCutTear = Math.max(this.manualCutTear, 0.24);
+    if (!this.settings.reducedFlash) {
+      this.pitch = Math.min(Math.PI * 0.43, this.pitch + 0.032);
+    }
+    this.audio.playUiSound('revolver_shot');
+    this.emitNoiseImpulse(this.playerPos.x, this.playerPos.z, 22.0);
+
+    this.camera.getWorldDirection(_forwardVec);
+    let hitTarget = false;
+
+    // 1. Check Stalker / Scripted Sub-Basement Apparition
+    if (this.entityGroup.visible) {
+      const tx = this.entityGroup.position.x;
+      const ty = 1.18;
+      const tz = this.entityGroup.position.z;
+      const vx = tx - this.camera.position.x;
+      const vy = ty - this.camera.position.y;
+      const vz = tz - this.camera.position.z;
+      const dist = Math.hypot(vx, vy, vz);
+      if (dist > 0.2 && dist <= 22 && !this.hasWallOcclusion(tx, tz)) {
+        const dot = (vx * _forwardVec.x + vy * _forwardVec.y + vz * _forwardVec.z) / dist;
+        if (dot >= 0.89) {
+          if (this.tape05IncidentPhase === 'approach') {
+            this.tape05IncidentPhase = 'none';
+            this.tape05IncidentTimer = 0;
+            this.subBasementIncidentDone = true;
+            this.entityGroup.visible = false;
+            this.sanity = Math.min(100, this.sanity + 6);
+            this.audio.playUiSound('mutant_stun');
+            this.showWhisper('.38 round shattered the apparition in the flooded dark!');
+            hitTarget = true;
+          } else if (this.director.stunStalker(this.entityGroup, 20)) {
+            this.sanity = Math.min(100, this.sanity + 6);
+            this.audio.playUiSound('mutant_stun');
+            this.showWhisper('.38 round drove the silhouette back into the dark!');
+            hitTarget = true;
+          }
+        }
+      }
+    }
+
+    // 2. Check Weakened Crawling Mutant OR Two-Stage Climax Mutant (Vault / Sewer)
+    if (
+      !hitTarget &&
+      this.mutantGroup.visible &&
+      (this.mutantState === 'crawling_stalker' ||
+        this.mutantState === 'vault_boss' ||
+        this.mutantState === 'sewer_boss')
+    ) {
+      const tx = this.mutantPos.x;
+      const ty = this.mutantState === 'crawling_stalker' ? 0.42 : 0.56;
+      const tz = this.mutantPos.z;
+      const vx = tx - this.camera.position.x;
+      const vy = ty - this.camera.position.y;
+      const vz = tz - this.camera.position.z;
+      const dist = Math.hypot(vx, vy, vz);
+      if (dist > 0.2 && dist <= 26 && !this.hasWallOcclusion(tx, tz)) {
+        const dot = (vx * _forwardVec.x + vy * _forwardVec.y + vz * _forwardVec.z) / dist;
+        if (dot >= 0.84) {
+          if (this.mutantState === 'crawling_stalker') {
+            this.mutantState = 'fleeing_vent';
+            this.mutantAttackPhase = 'none';
+            this.mutantAttackTimer = 0;
+            this.mutantPath = [];
+            this.mutantPathRepathTimer = 0;
+            this.mutantRetreatTarget.copy(this.pickDarkIndoorPoint(11.0, 17.0));
+            this.mutantPatrolPhaseTimer = 4.2;
+            this.mutantLightExposure = 0;
+            this.sanity = Math.min(100, this.sanity + 5);
+            this.audio.playUiSound('mutant_stun');
+            this.audio.playSpatialCue('mutant_light_hiss', {
+              x: this.mutantPos.x,
+              y: 0.4,
+              z: this.mutantPos.z,
+            });
+            this.showWhisper('.38 round wounded the crawling mutant — it fled toward the dark vents!');
+            hitTarget = true;
+          } else if (this.mutantState === 'vault_boss') {
+            this.vaultBossHp = Math.max(0, this.vaultBossHp - 1);
+            this.mutantStunTimer = 0.9;
+            this.mutantAttackPhase = 'none';
+            this.mutantAttackTimer = 0;
+            this.mutantAttackCooldown = 1.4;
+            this.mutantPath = [];
+            const pushX = this.mutantPos.x - this.playerPos.x;
+            const pushZ = this.mutantPos.z - this.playerPos.z;
+            const pushLen = Math.hypot(pushX, pushZ) || 1;
+            const nx = this.mutantPos.x + (pushX / pushLen) * 0.55;
+            const nz = this.mutantPos.z + (pushZ / pushLen) * 0.55;
+            if (!this.mutantNavGrid.hasOverlap(nx, nz)) {
+              this.mutantPos.x = nx;
+              this.mutantPos.z = nz;
+            }
+            if (this.vaultBossHp > 0) {
+              this.audio.playUiSound('mutant_stun');
+              this.audio.playSpatialCue('mutant_light_hiss', {
+                x: this.mutantPos.x,
+                y: 0.45,
+                z: this.mutantPos.z,
+              });
+              this.showWhisper(
+                `.38 round tore into Subject #408! Keep firing (${this.vaultBossHp} hits left)!`
+              );
+            } else {
+              this.vaultStage = 'cleared';
+              this.soundOverloadDone = true;
+              this.vaultBreachWaitingTurn = false;
+              this.unlockedDoors.add('door_vault_to_backyard');
+              this.mutantState = 'fleeing_vent';
+              this.mutantAttackPhase = 'none';
+              this.mutantPath = [];
+              this.mutantPathRepathTimer = 0;
+              this.mutantRetreatTarget.set(0, 0, 17.5);
+              this.mutantPatrolPhaseTimer = 2.4;
+              this.sanity = Math.min(100, this.sanity + 10);
+              this.audio.playUiSound('mutant_scream');
+              this.surgeryVideo.update(true, this.surgeryPlaybackTimer, false, true);
+              if (this.currentZone?.vaultAnteDoor) {
+                const door = this.currentZone.vaultAnteDoor;
+                door.locked = false;
+                door.isOpen = true;
+                door.targetAngle = 1.55;
+                door.collider.active = false;
+                door.interactable.subLabel = 'Exit to Flooded Sub-Basement';
+                this.mutantNavGrid.syncDynamicState(true);
+              }
+              const rearDoor = this.currentZone?.interactables.find(
+                (i) => i.id === 'door_vault_to_backyard'
+              );
+              if (rearDoor) {
+                rearDoor.label = 'Rear Grounds Exit Stairwell';
+                rearDoor.subLabel = 'Ascend to Overgrown Sanatorium Backyard';
+              }
+              this.showWhisper(
+                'Subject #408 shrieked and fled wounded toward the storm drains! Exit via the East Rear Grounds Stairwell into the Backyard!'
+              );
+            }
+            hitTarget = true;
+          } else if (this.mutantState === 'sewer_boss') {
+            this.sewerBossHp = Math.max(0, this.sewerBossHp - 1);
+            this.mutantStunTimer = 0.8;
+            this.mutantAttackPhase = 'none';
+            this.mutantAttackTimer = 0;
+            this.mutantAttackCooldown = 1.3;
+            this.mutantPath = [];
+            const pushX = this.mutantPos.x - this.playerPos.x;
+            const pushZ = this.mutantPos.z - this.playerPos.z;
+            const pushLen = Math.hypot(pushX, pushZ) || 1;
+            const nx = this.mutantPos.x + (pushX / pushLen) * 0.55;
+            const nz = this.mutantPos.z + (pushZ / pushLen) * 0.55;
+            if (!this.mutantNavGrid.hasOverlap(nx, nz)) {
+              this.mutantPos.x = nx;
+              this.mutantPos.z = nz;
+            }
+            if (this.sewerBossHp > 0) {
+              this.audio.playUiSound('mutant_stun');
+              this.audio.playSpatialCue('mutant_light_hiss', {
+                x: this.mutantPos.x,
+                y: 0.45,
+                z: this.mutantPos.z,
+              });
+              this.showWhisper(
+                `Hit! Wounded Subject #408 staggered in the storm culvert (${this.sewerBossHp} left)!`
+              );
+            } else {
+              this.mutantState = 'dead';
+              this.mutantDead = true;
+              this.mutantStunTimer = 0;
+              this.mutantAttackPhase = 'none';
+              this.manualCutTear = 0.9;
+              this.sanity = Math.min(100, this.sanity + 18);
+              this.audio.playSpatialCue('mutant_death_shriek', {
+                x: this.mutantPos.x,
+                y: 0.45,
+                z: this.mutantPos.z,
+              });
+              this.showWhisper(
+                'Subject #408 collapsed into the flooded sewer with a final shriek! Climb the south ladder!'
+              );
+            }
+            hitTarget = true;
+          }
+        }
+      }
+    }
+
+    if (!hitTarget && this.revolverAmmo === 0 && this.revolverReserve > 0) {
+      this.showWhisper('Cylinder empty — press X to reload.');
+    } else if (
+      !hitTarget &&
+      this.revolverAmmo === 0 &&
+      this.revolverReserve === 0 &&
+      (this.mutantState === 'vault_boss' || this.mutantState === 'sewer_boss')
+    ) {
+      this.showWhisper(
+        this.zoneId === 'sewer'
+          ? 'Out of .38 rounds! Grab the spare pouch on the West Storm Curb near the tunnel entrance!'
+          : 'Out of .38 rounds! Grab spare ammo on the East CCTV Desk or Ante-Chamber crate!'
+      );
+    }
+
+    this.saveCheckpoint();
+    this.emitHud();
+  }
+
+  public reloadRevolver(): void {
+    if (
+      !this.isPlaying ||
+      this.isPaused ||
+      this.prologueActive ||
+      this.boatDepartureActive ||
+      this.elevatorRideActive ||
+      this.pendingGateTransitionTimer > 0
+    ) {
+      return;
+    }
+    this.audio.resume();
+    if (this.revolverReloading || this.batteryReloading) return;
+    if (this.directorsPass) {
+      this.revolverAmmo = this.revolverMax;
+      this.revolverReserve = Math.max(99, this.revolverReserve);
+      this.showWhisper('Director’s Pass active: unlimited .38 Special rounds.');
+      this.emitHud();
+      return;
+    }
+    if (this.revolverAmmo >= this.revolverMax) {
+      this.showWhisper('.38 cylinder is already full.');
+      return;
+    }
+    if (this.revolverReserve <= 0) {
+      this.audio.playUiSound('revolver_empty');
+      this.showWhisper('No spare .38 Special rounds.');
+      return;
+    }
+    this.revolverReloading = true;
+    this.revolverReloadTimer = 0;
+    this.audio.playUiSound('revolver_reload');
+    this.showWhisper('Reloading .38 Service Revolver...');
+    this.emitHud();
+  }
+
   public triggerPrimaryInteract(): void {
     if (!this.isPlaying || this.isPaused || this.pendingGateTransitionTimer > 0) return;
     this.audio.resume();
@@ -676,7 +1248,7 @@ export class GameEngine {
     this.onboardingStep = 0;
     this.onboardingStepTimer = 9.0;
     this.triggerChapterCard('gatehouse');
-    this.showWhisper('Blacklake Pier, Oct 24 1986. Check the guard booth & east boathouse shed.');
+    this.showWhisper('Blacklake Pier, Aug 3 1986. Check the guard booth & east boathouse shed.');
     if (fromUserGesture) {
       this.requestPointerLock();
     }
@@ -723,19 +1295,261 @@ export class GameEngine {
     return this.directorsPass;
   }
 
-  private grantDirectorsPassTapes(): void {
+  private grantDirectorsPassAccess(): void {
     for (const tape of TAPES) {
       this.collectedTapes.add(tape.id);
     }
-    if (this.currentZone) {
-      for (const item of this.currentZone.interactables) {
-        if (item.kind === 'tape' && !item.collected) {
-          item.collected = true;
-          item.mesh.visible = false;
-          item.hitBox.layers.disableAll();
-        }
+    for (const note of NOTES) {
+      this.collectedNotes.add(note.id);
+    }
+    const allGearIds = [
+      'item_brass_key',
+      'item_hydro_card',
+      'item_yard_key',
+      'item_heavy_torch',
+      'item_relay_fuse',
+      'item_crucifix',
+      'item_vault_card',
+      'item_infirmary_key',
+      'item_second_floor_hydro_card',
+      'item_attic_ladder',
+      'item_crowbar',
+    ];
+    for (const itemId of allGearIds) {
+      this.inventoryItems.add(itemId);
+    }
+    const allDoorIds = [
+      'gatehouse_main_gate',
+      'door_infirmary',
+      'door_nurses_station',
+      'swing_cells_armory',
+      'door_infirmary_to_hydro',
+      'door_infirmary_to_second_floor',
+      'elevator_second_floor',
+      'hidden_lab_bookshelf',
+      'second_floor_attic_hatch',
+      'door_basement_lift',
+      'door_basement_to_vault',
+      'door_vault_to_backyard',
+      'manhole_backyard_to_sewer',
+      'graveyard_pier_gate',
+      'swing_secret_sewer',
+    ];
+    for (const doorId of allDoorIds) {
+      this.unlockedDoors.add(doorId);
+    }
+    this.solvedPuzzles.add('crypt_altar');
+    this.solvedPuzzles.add('ward_breaker');
+    this.solvedPuzzles.add('hydro_breaker');
+    this.solvedPuzzles.add('basement_valves');
+    this.wardBreakerState = [true, true, false];
+    this.breakerState = [true, false, true];
+    this.valveProgress = 3;
+    this.revolverAmmo = this.revolverMax;
+    this.revolverReserve = Math.max(99, this.revolverReserve);
+    this.spareCells = Math.max(9, this.spareCells);
+    this.stamina = 100;
+    this.sprintExhausted = false;
+    this.syncCurrentZoneForDirectorsPass();
+  }
+
+  private syncCurrentZoneForDirectorsPass(): void {
+    const zone = this.currentZone;
+    if (!zone) return;
+
+    const collectibleKinds = new Set([
+      'tape',
+      'note',
+      'item',
+      'battery',
+      'ammo',
+      'deodorant',
+    ]);
+    for (const item of zone.interactables) {
+      if ((collectibleKinds.has(item.kind) || item.id === 'crypt_reliquary_seal') && !item.collected) {
+        item.collected = true;
+        item.mesh.visible = false;
+        item.hitBox.layers.disableAll();
       }
     }
+
+    for (const door of zone.swingingDoors) {
+      if (door.locked) {
+        door.locked = false;
+        door.interactable.label = door.interactable.label
+          .replace(' [Locked]', '')
+          .replace(' [Welded]', '');
+        door.interactable.subLabel = door.isOpen ? 'Close Door' : 'Open Door';
+      }
+    }
+
+    if (this.zoneId === 'gatehouse') {
+      const gateCol = zone.colliders.find((c) => c.id === 'gate_lock');
+      if (gateCol) gateCol.active = false;
+      zone.gateTargetAngle = 1.32;
+      const kp = zone.interactables.find((i) => i.id === 'keypad_gatehouse');
+      if (kp) kp.subLabel = 'Unlocked (Director Pass)';
+      const gateDoor = zone.interactables.find((i) => i.id === 'door_gatehouse_to_reception');
+      if (gateDoor) {
+        gateDoor.label = 'Sanatorium Iron Gate';
+        gateDoor.subLabel = 'Enter Main Reception';
+      }
+    }
+
+    if (this.zoneId === 'graveyard') {
+      if (zone.pierGateCollider) {
+        zone.pierGateCollider.active = false;
+      }
+      zone.pierGateTargetX = -2.95;
+      zone.cryptLidOpen = true;
+      const kp = zone.interactables.find((i) => i.id === 'keypad_pier_gate');
+      if (kp) kp.subLabel = 'Unlocked (Director Pass)';
+      const pierDoor = zone.interactables.find((i) => i.id === 'door_graveyard_pier_gate');
+      if (pierDoor) {
+        pierDoor.label = 'South Pier Gate [Open]';
+        pierDoor.subLabel = 'Walk South to Escape Boat';
+      }
+      const altar = zone.interactables.find((i) => i.id === 'puzzle_crypt_altar');
+      if (altar) {
+        altar.label = 'Crypt Stone Altar [Unsealed]';
+        altar.subLabel = 'Reliquary Seal Open (0629)';
+      }
+    }
+
+    if (this.zoneId === 'reception') {
+      if (zone.elevatorGateCollider) {
+        zone.elevatorGateCollider.active = false;
+      }
+      if (zone.elevatorGateMesh && zone.elevatorGateOpenPos) {
+        zone.elevatorGateMesh.position.copy(zone.elevatorGateOpenPos);
+        zone.elevatorGateMesh.scale.x = zone.elevatorGateOpenScaleX ?? 0.14;
+      }
+      const elev = zone.interactables.find((i) => i.id === 'elevator_reception_to_second_floor');
+      if (elev) {
+        elev.label = 'Service Elevator (Floor 1)';
+        elev.subLabel = 'Ride Up to Second Floor (Offices, Wards & Lab)';
+      }
+      this.setElevatorIndicatorDisplay(1, false);
+    }
+
+    if (this.zoneId === 'second_floor') {
+      zone.secretLabBookshelfOpen = true;
+      zone.secretLabBookshelfTargetZ = -10.35;
+      if (zone.secretLabBookshelfCollider) {
+        zone.secretLabBookshelfCollider.active = false;
+      }
+      if (zone.placedAtticLadder) {
+        zone.placedAtticLadder.visible = true;
+      }
+      const atticHatch = zone.interactables.find((i) => i.id === 'door_second_floor_to_attic');
+      if (atticHatch) {
+        atticHatch.label = 'Climb Into Concealed Attic';
+        atticHatch.subLabel = 'Ascend to Concealed Rafters & Clock Loft Attic';
+      }
+      const sw = zone.interactables.find((i) => i.id === 'switch_hidden_lab_bookshelf');
+      if (sw) {
+        sw.mesh.rotation.z = 0.48;
+        sw.label = 'Sliding Bookcase Open';
+        sw.subLabel = 'Hidden Secret Laboratory exposed';
+      }
+    }
+
+    if (zone.boilerValves) {
+      for (const bv of zone.boilerValves) {
+        bv.targetRotX = Math.PI * 1.5;
+      }
+    }
+
+    for (const sw of zone.lightSwitches) {
+      if (sw.requiresBreakerId === 'ward_breaker') {
+        sw.interactable.subLabel = sw.isOn ? 'Turn Lights OFF' : 'Turn Lights ON';
+      }
+    }
+
+    const portalLabels: Record<string, { label: string; subLabel: string }> = {
+      door_reception_to_gatehouse: {
+        label: 'Main Exterior Gate [Director Pass]',
+        subLabel: 'Exit to Gatehouse Courtyard',
+      },
+      door_reception_to_infirmary: {
+        label: 'St. Jude Large Infirmary Door',
+        subLabel: 'Enter St. Jude Large Infirmary',
+      },
+      door_cells_to_backyard: {
+        label: 'Rear Grounds Bulkhead [Director Pass]',
+        subLabel: 'Enter Overgrown Sanatorium Backyard',
+      },
+      door_infirmary_to_hydro: {
+        label: 'Hydrotherapy Wing Airlock',
+        subLabel: 'Enter Hydrotherapy & Observation Wing',
+      },
+      door_hydro_to_basement: {
+        label: 'Sub-Basement Service Lift',
+        subLabel: 'Descend to Flooded Sub-Basement',
+      },
+      door_basement_to_vault: {
+        label: 'CCTV Room Hatch',
+        subLabel: 'Descend to CCTV Security Room',
+      },
+      door_vault_to_backyard: {
+        label: 'Rear Grounds Exit Stairwell',
+        subLabel: 'Ascend to Overgrown Sanatorium Backyard',
+      },
+      manhole_backyard_to_sewer: {
+        label: 'Pry Open Storm Sewer Manhole Hatch',
+        subLabel: 'Descend into Underground Sewer Culvert',
+      },
+      puzzle_ward_breaker: {
+        label: 'St. Jude Ward Breaker Box',
+        subLabel: 'Ward Lights Energized',
+      },
+      puzzle_hydro_breaker: {
+        label: 'Service Lift Breaker Cabinet',
+        subLabel: 'Lift Relay Energized',
+      },
+      keypad_basement_lift: {
+        label: 'Service Lift Override Keypad',
+        subLabel: 'Unlocked (0408)',
+      },
+      valve_b: { label: 'Valve B (North Boiler) [Open]', subLabel: 'Boiler Manifold Bled' },
+      valve_c: { label: 'Valve C (East Sump) [Open]', subLabel: 'Boiler Manifold Bled' },
+      valve_a: { label: 'Valve A (South Trunk) [Open]', subLabel: 'Boiler Manifold Bled' },
+    };
+
+    for (const item of zone.interactables) {
+      const patch = portalLabels[item.id];
+      if (patch) {
+        item.label = patch.label;
+        item.subLabel = patch.subLabel;
+      }
+    }
+
+    this.mutantNavGrid.syncDynamicState(true);
+    this.mutantPathRepathTimer = 0;
+  }
+
+  public directorWarpToZone(zoneId: ZoneId): void {
+    if (!this.directorsPass || !this.isPlaying) return;
+    this.audio.resume();
+    if (this.activeLocker) {
+      this.activeLocker.collider.active = true;
+      this.activeLocker = null;
+    }
+    this.boatDepartureActive = false;
+    this.boatDepartureTimer = 0;
+    this.elevatorRideActive = false;
+    this.elevatorRideTimer = 0;
+    this.pendingGateTransitionTimer = 0;
+    this.prologueActive = false;
+    this.prologueCaption = null;
+    this.audio.playUiSound('unlock');
+    this.loadZone(zoneId, true);
+    this.triggerChapterCard(zoneId);
+    this.showWhisper(`Director’s Pass warp: ${ZONE_METADATA[zoneId].title}.`);
+    this.isPaused = false;
+    this.saveCheckpoint();
+    this.requestPointerLock();
+    this.emitHud();
   }
 
   public setDirectorsPass(enabled: boolean): void {
@@ -746,7 +1560,7 @@ export class GameEngine {
       // Ignore storage quota issues
     }
     if (enabled) {
-      this.grantDirectorsPassTapes();
+      this.grantDirectorsPassAccess();
       this.battery = 100;
       this.batteryReloading = false;
       this.batteryReloadTimer = 0;
@@ -763,7 +1577,7 @@ export class GameEngine {
       this.audio.playUiSound('unlock');
       if (this.isPlaying) {
         this.showWhisper(
-          'Director’s Pass active: all 8 VHS tapes unlocked, unlimited battery & no hallucinations.'
+          `Director’s Pass active: all doors & wings unlocked, all ${TAPES.length} tapes/notes/gear granted, IR everywhere, unlimited .38 & stamina.`
         );
       }
     } else {
@@ -771,6 +1585,13 @@ export class GameEngine {
       if (this.isPlaying) {
         this.showWhisper('Director’s Pass disabled.');
       }
+    }
+    if (this.isRawVisualsActive()) {
+      this.cutBanner = null;
+      this.blackoutBanner = null;
+      this.manualCutTear = 0;
+      this.blackoutFlashTimer = 0;
+      this.lastSanityWarp = 0;
     }
     this.saveCheckpoint();
     this.emitHud();
@@ -792,6 +1613,33 @@ export class GameEngine {
     }
     if (tapeId === 'tape_05' && !this.subBasementIncidentDone && !this.directorsPass) {
       this.pendingTape05Incident = true;
+    }
+    const mutantRevealTapes = new Set([
+      'tape_03',
+      'tape_05',
+      'tape_06',
+      'tape_07',
+      'tape_08',
+      'tape_10',
+    ]);
+    if (mutantRevealTapes.has(tapeId) && !this.mutantHuntUnlocked) {
+      this.mutantHuntUnlocked = true;
+      if (
+        !this.directorsPass &&
+        !this.cctvActivated &&
+        !this.soundOverloadDone &&
+        this.isCrawlerIndoorZone(this.zoneId) &&
+        this.mutantState === 'idle'
+      ) {
+        this.mutantState = 'vent_hidden';
+        this.mutantVentCooldown = 5.0;
+      }
+      this.showWhisper(
+        'Mutant confirmed on tape — it now crawls through unlit wings tracking scent. Use lit rooms, deodorant [C], lockers, or .38 rounds.'
+      );
+      this.saveCheckpoint();
+      this.emitHud();
+      return;
     }
     if (newlyWatched) {
       this.saveCheckpoint();
@@ -823,8 +1671,10 @@ export class GameEngine {
     this.batteryReloadTimer = 0;
     this.batteryReloadStartPct = this.battery;
     this.preReloadFlashlight = this.flashlightOn;
+    this.preReloadHeavyTorch = this.heavyTorchOn;
     this.preReloadNightVision = this.nightVisionOn;
     this.flashlightOn = false;
+    this.heavyTorchOn = false;
     this.nightVisionOn = false;
     this.syncNvVisibility();
     this.audio.playUiSound('click');
@@ -832,13 +1682,27 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private isRawVisualsActive(): boolean {
+    return this.directorsPass && Boolean(this.settings.rawVisuals);
+  }
+
   public updateSettings(next: GameSettings): void {
     this.settings = {
       ...next,
       difficulty: normalizeDifficulty(next.difficulty),
+      rawVisuals: Boolean(next.rawVisuals),
     };
     this.audio.setMasterVolume(next.masterVolume);
     this.vhsPipeline.uniforms.uGrain.value = next.vhsGrain;
+    if (this.isRawVisualsActive()) {
+      this.cutBanner = null;
+      this.blackoutBanner = null;
+      this.manualCutTear = 0;
+      this.blackoutFlashTimer = 0;
+      this.lastSanityWarp = 0;
+      this.sprintFovOffset = 0;
+      this.rollBank = 0;
+    }
     if (this.isPlaying) {
       this.saveCheckpoint();
     }
@@ -885,6 +1749,16 @@ export class GameEngine {
     this.tape05IncidentTimer = 0;
     this.lightLockoutTimer = 0;
     this.incidentFlickerMult = 1.0;
+    this.heavyTorchOn = false;
+    this.revolverReloading = false;
+    this.revolverReloadTimer = 0;
+    this.revolverShotCooldown = 0;
+    this.muzzleFlashTimer = 0;
+    this.recoilKick = 0;
+    this.mutantStunTimer = 0;
+    this.revolverGroup.visible = false;
+    this.muzzleFlashLight.intensity = 0;
+    this.muzzleFlashMesh.visible = false;
     this.isPlaying = false;
     this.isPaused = false;
     this.keys.clear();
@@ -922,13 +1796,36 @@ export class GameEngine {
     this.soundOverloadTimer = 10.0;
     this.soundOverloadLastWholeSec = 10;
     this.soundOverloadDone = false;
+    this.vaultStage = 'idle';
+    this.screenDubProgress = 0;
+    this.screenAimLocked = false;
+    this.screenDubTickAccum = 0;
+    this.vaultBossHp = this.vaultBossMaxHp;
+    this.sewerBossHp = this.sewerBossMaxHp;
+    this.mutantDead = false;
     this.mutantState = 'idle';
+    this.mutantHuntUnlocked = false;
+    this.mutantVentCooldown = 0;
+    this.mutantLightExposure = 0;
+    this.mutantCrawlMaulCooldown = 0;
+    this.mutantBreathTimer = 1.6;
+    this.mutantSubMode = 'patrol';
+    this.mutantSearchLocker = null;
+    this.mutantSearchTimer = 0;
+    this.crucifixWardCooldown = 0;
+    this.resetMutantTransientState();
+    this.noiseImpulses = [];
+    this.clearScentAndDeodorantVisuals();
     this.mutantGroup.visible = false;
     this.mutantGroup.position.y = 0;
+    const bodyPivot = this.mutantGroup.userData.bodyPivot as THREE.Group | undefined;
+    if (bodyPivot) bodyPivot.rotation.set(0, 0, 0);
     this.sewerSealedDeathTimer = 0;
     this.graveyardEscapeActive = false;
     this.boatDepartureActive = false;
     this.boatDepartureTimer = 0;
+    this.elevatorRideActive = false;
+    this.elevatorRideTimer = 0;
     this.subBasementIncidentDone = false;
     this.pendingTape05Incident = false;
     this.tape05IncidentPhase = 'none';
@@ -939,9 +1836,6 @@ export class GameEngine {
     this.completed = false;
     this.endingId = undefined;
     this.directorsPass = this.loadStoredDirectorsPass();
-    if (this.directorsPass) {
-      this.grantDirectorsPassTapes();
-    }
     this.pendingGateTransitionTimer = 0;
     this.autosaveAccum = 0;
     this.battery = 100;
@@ -949,7 +1843,19 @@ export class GameEngine {
     this.batteryReloadTimer = 0;
     this.sanity = 100;
     this.spareCells = 2;
+    const startDiff = normalizeDifficulty(this.settings.difficulty);
+    this.revolverAmmo = 3;
+    this.revolverReserve = startDiff === 'easy' ? 2 : startDiff === 'normal' ? 1 : 0;
+    this.deodorantSprays = startDiff === 'easy' ? 2 : startDiff === 'normal' ? 1 : 0;
+    this.scentMaskTimer = 0;
+    this.revolverReloading = false;
+    this.revolverReloadTimer = 0;
+    this.revolverShotCooldown = 0;
+    this.muzzleFlashTimer = 0;
+    this.recoilKick = 0;
+    this.mutantStunTimer = 0;
     this.flashlightOn = true;
+    this.heavyTorchOn = false;
     this.nightVisionOn = false;
     this.zoomLevel = 1.0;
     this.targetZoom = 1.0;
@@ -969,9 +1875,12 @@ export class GameEngine {
     // Guided Boat-Pier Prologue
     this.prologueActive = true;
     this.prologueTimer = 0;
-    this.prologueCaption = 'OCT 24 1986 // BLACKLAKE PIER';
+    this.prologueCaption = 'AUG 03 1986 // BLACKLAKE PIER';
 
     this.loadZone('gatehouse', true);
+    if (this.directorsPass) {
+      this.grantDirectorsPassAccess();
+    }
     this.playerPos.set(0, 1.65, 13.5);
     this.yaw = 0;
     this.prevYawForBank = 0;
@@ -994,7 +1903,10 @@ export class GameEngine {
         'graveyard',
         'reception',
         'cells',
+        'backyard',
         'infirmary',
+        'second_floor',
+        'attic',
         'hydrotherapy',
         'basement',
         'vault',
@@ -1027,9 +1939,25 @@ export class GameEngine {
       this.scaresEndured = save.scaresEndured ?? 0;
       this.escapeActive = Boolean(save.escapeActive);
       this.escapeTimer = save.escapeTimer ?? 55.0;
-      this.soundOverloadDone = Boolean(save.soundOverloadDone);
-      // Never resume mid-10s-timer death trap: restore cleanly before CCTV agro if overload wasn't finished
-      this.cctvActivated = this.soundOverloadDone ? Boolean(save.cctvActivated) : false;
+      this.soundOverloadDone = Boolean(save.soundOverloadDone) || save.vaultStage === 'cleared';
+      this.mutantDead = Boolean(save.mutantDead);
+      if (this.soundOverloadDone) {
+        this.vaultStage = 'cleared';
+        this.cctvActivated = true;
+        this.screenDubProgress = 1;
+      } else if (save.vaultStage === 'jammed' || save.vaultStage === 'recording') {
+        this.vaultStage = 'jammed';
+        this.cctvActivated = true;
+        this.screenDubProgress = Math.min(0.95, Math.max(0, save.screenDubProgress ?? 0));
+      } else {
+        this.vaultStage = 'idle';
+        this.cctvActivated = false;
+        this.screenDubProgress = 0;
+      }
+      this.screenAimLocked = false;
+      this.screenDubTickAccum = 0;
+      this.vaultBossHp = this.vaultBossMaxHp;
+      this.sewerBossHp = this.sewerBossMaxHp;
       this.surgeryPlaybackTimer = 0;
       this.vaultDoorGrowlPlayed = false;
       this.vaultBreachTriggered = false;
@@ -1038,6 +1966,10 @@ export class GameEngine {
       this.soundOverloadActive = false;
       this.soundOverloadTimer = 10.0;
       this.soundOverloadLastWholeSec = 10;
+      this.mutantSubMode = 'patrol';
+      this.mutantSearchLocker = null;
+      this.mutantSearchTimer = 0;
+      this.noiseImpulses = [];
       this.graveyardEscapeActive = Boolean(save.graveyardEscapeActive);
       this.subBasementIncidentDone = Boolean(save.subBasementIncidentDone);
       this.pendingTape05Incident = false;
@@ -1049,11 +1981,13 @@ export class GameEngine {
       this.sewerSealedDeathTimer = 0;
       this.boatDepartureActive = false;
       this.boatDepartureTimer = 0;
+      this.elevatorRideActive = false;
+      this.elevatorRideTimer = 0;
       this.completed = Boolean(save.completed);
       this.endingId = save.endingId;
       this.directorsPass = Boolean(save.directorsPass) || this.loadStoredDirectorsPass();
       if (this.directorsPass) {
-        this.grantDirectorsPassTapes();
+        this.grantDirectorsPassAccess();
       }
       if (save.difficulty !== undefined) {
         const restoredDifficulty = normalizeDifficulty(save.difficulty);
@@ -1069,7 +2003,41 @@ export class GameEngine {
       this.batteryReloadTimer = 0;
       this.sanity = this.directorsPass ? 100 : (save.sanity ?? 100);
       this.spareCells = save.spareCells ?? 1;
+      this.revolverAmmo =
+        typeof save.revolverAmmo === 'number'
+          ? THREE.MathUtils.clamp(save.revolverAmmo, 0, this.revolverMax)
+          : 3;
+      this.revolverReserve =
+        typeof save.revolverReserve === 'number' ? Math.max(0, save.revolverReserve) : 2;
+      this.deodorantSprays =
+        typeof save.deodorantSprays === 'number' ? Math.max(0, save.deodorantSprays) : 1;
+      const mutantRevealTapes = new Set([
+        'tape_03',
+        'tape_05',
+        'tape_06',
+        'tape_07',
+        'tape_08',
+        'tape_10',
+      ]);
+      this.mutantHuntUnlocked =
+        Boolean(save.mutantHuntUnlocked) ||
+        Array.from(this.watchedTapes).some((t) => mutantRevealTapes.has(t));
+      this.mutantVentCooldown =
+        typeof save.mutantVentCooldown === 'number' ? Math.max(3, save.mutantVentCooldown) : 7;
+      this.scentMaskTimer = 0;
+      this.mutantLightExposure = 0;
+      this.mutantCrawlMaulCooldown = 0;
+      this.clearScentAndDeodorantVisuals();
+      this.revolverReloading = false;
+      this.revolverReloadTimer = 0;
+      this.revolverShotCooldown = 0;
+      this.muzzleFlashTimer = 0;
+      this.recoilKick = 0;
+      this.mutantStunTimer = 0;
       this.flashlightOn = save.flashlightOn ?? true;
+      this.heavyTorchOn =
+        Boolean(save.heavyTorchOn) &&
+        (this.directorsPass || this.inventoryItems.has('item_heavy_torch'));
       this.nightVisionOn = save.nightVisionOn ?? false;
       this.elapsedTapeSeconds = save.elapsedTapeSeconds ?? 0;
       this.prologueActive = false;
@@ -1119,8 +2087,14 @@ export class GameEngine {
       battery: Math.round(this.directorsPass ? 100 : this.battery),
       sanity: Math.round(this.directorsPass ? 100 : this.sanity),
       spareCells: this.spareCells,
+      revolverAmmo: this.revolverAmmo,
+      revolverReserve: this.revolverReserve,
+      deodorantSprays: this.deodorantSprays,
+      mutantHuntUnlocked: this.mutantHuntUnlocked,
+      mutantVentCooldown: Math.round(this.mutantVentCooldown),
       elapsedTapeSeconds: Math.round(this.elapsedTapeSeconds),
       flashlightOn: this.flashlightOn,
+      heavyTorchOn: this.heavyTorchOn,
       nightVisionOn: this.nightVisionOn,
       escapeTimer: Math.round(this.escapeTimer),
       collectedTapes: Array.from(this.collectedTapes),
@@ -1138,6 +2112,9 @@ export class GameEngine {
       escapeActive: this.escapeActive,
       cctvActivated: this.cctvActivated,
       soundOverloadDone: this.soundOverloadDone,
+      vaultStage: this.vaultStage,
+      screenDubProgress: Number(this.screenDubProgress.toFixed(3)),
+      mutantDead: this.mutantDead,
       graveyardEscapeActive: this.graveyardEscapeActive,
       subBasementIncidentDone: this.subBasementIncidentDone,
       completed: this.completed,
@@ -1174,6 +2151,9 @@ export class GameEngine {
     this.sewerSealedDeathTimer = 0;
     this.boatDepartureActive = false;
     this.boatDepartureTimer = 0;
+    if (!this.elevatorRideActive) {
+      this.elevatorRideTimer = 0;
+    }
     if (zoneId !== 'basement') {
       this.tape05IncidentPhase = 'none';
       this.tape05IncidentTimer = 0;
@@ -1196,13 +2176,14 @@ export class GameEngine {
         cctvActivated: this.cctvActivated,
         soundOverloadDone: this.soundOverloadDone,
         graveyardEscapeActive: this.graveyardEscapeActive,
+        directorsPass: this.directorsPass,
       },
       this.isSoftwareGl
     );
 
     this.currentZone = built;
     this.scene.add(built.root);
-    const isOutdoor = zoneId === 'gatehouse' || zoneId === 'graveyard';
+    const isOutdoor = zoneId === 'gatehouse' || zoneId === 'graveyard' || zoneId === 'backyard';
     this.scene.environment = isOutdoor ? this.outdoorEnvironment : null;
     const skyBg = isOutdoor ? 0x06080b : 0x000000;
     (this.scene.background as THREE.Color).setHex(skyBg);
@@ -1222,31 +2203,54 @@ export class GameEngine {
       built.crtScreenMat.needsUpdate = true;
     }
 
-    // Sync dedicated mutant AI state across zone transitions (never appears pre-CCTV)
+    this.clearScentAndDeodorantVisuals();
+    this.noiseImpulses = [];
+    this.mutantSearchLocker = null;
+    this.mutantSearchTimer = 0;
+    this.mutantSubMode = 'patrol';
+    this.mutantLightExposure = 0;
+    this.mutantCrawlMaulCooldown = 0;
+    this.resetMutantTransientState();
+    this.mutantNavGrid.configure(built.colliders, built.flickerLights);
+
+    // Sync dedicated mutant AI state across zone transitions (climax in Vault/Sewer, or weakened crawler post-tape)
     this.mutantGroup.position.y = 0;
+    const mutantBodyPivot = this.mutantGroup.userData.bodyPivot as THREE.Group | undefined;
+    if (mutantBodyPivot) {
+      mutantBodyPivot.rotation.set(0, 0, 0);
+    }
     if (zoneId === 'vault') {
-      if (this.soundOverloadDone) {
-        this.mutantState = 'disoriented';
-        this.mutantPos.set(-3.2, 0, 4.5);
-        this.mutantGroup.visible = true;
-      } else {
-        this.mutantState = 'idle';
-        this.mutantGroup.visible = false;
-      }
+      this.mutantState = 'idle';
+      this.mutantGroup.visible = false;
       this.surgeryVideo.update(
         this.cctvActivated,
         this.surgeryPlaybackTimer,
-        this.soundOverloadActive,
-        this.soundOverloadDone
+        this.vaultStage === 'jammed' || this.vaultStage === 'recording',
+        this.vaultStage === 'cleared' ||
+          this.vaultStage === 'boss_waiting_turn' ||
+          this.vaultStage === 'boss_fight'
       );
-    } else if (zoneId === 'basement' && this.soundOverloadDone) {
-      this.mutantState = 'disoriented';
-      this.mutantPos.set(3.5, 0, 4.5);
-      this.mutantGroup.visible = true;
     } else if (zoneId === 'sewer') {
-      this.mutantState = 'sewer_pursuit';
-      this.mutantPos.set(0, 0, -25.2);
-      this.mutantGroup.visible = true;
+      if (this.mutantDead) {
+        this.mutantState = 'dead';
+        this.mutantPos.set(0, 0, -6.5);
+        this.mutantGroup.visible = true;
+      } else {
+        this.mutantState = 'sewer_boss';
+        this.sewerBossHp = this.sewerBossMaxHp;
+        this.mutantPos.set(0, 0, -6.5);
+        this.mutantGroup.visible = true;
+      }
+    } else if (
+      this.mutantHuntUnlocked &&
+      !this.directorsPass &&
+      !this.cctvActivated &&
+      !this.soundOverloadDone &&
+      this.isCrawlerIndoorZone(zoneId)
+    ) {
+      this.mutantState = 'vent_hidden';
+      this.mutantVentCooldown = Math.max(4.5, Math.min(9.5, this.mutantVentCooldown || 6.5));
+      this.mutantGroup.visible = false;
     } else {
       this.mutantState = 'idle';
       this.mutantGroup.visible = false;
@@ -1270,9 +2274,9 @@ export class GameEngine {
     this.syncNvVisibility();
     const initialLitRatio = this.getIndoorLitRoomRatio();
     if (initialLitRatio > 0) {
-      this.ambientLight.intensity = Math.max(built.ambientIntensity, 0.56 * initialLitRatio);
+      this.ambientLight.intensity = Math.max(built.ambientIntensity, 0.32 * initialLitRatio);
       (this.scene.fog as THREE.FogExp2).density =
-        built.fogDensity * (1 - 0.68 * initialLitRatio);
+        built.fogDensity * (1 - 0.42 * initialLitRatio);
     }
     this.director.resetForZone(zoneId, this.playerPos);
     this.manualCutTear = 0.85;
@@ -1287,15 +2291,21 @@ export class GameEngine {
             ? 'CAM-A // MAIN RECEPTION'
             : zoneId === 'cells'
               ? 'CAM-A // THE CELLS'
-              : zoneId === 'infirmary'
-                ? 'CAM-A // ST. JUDE INFIRMARY'
-                : zoneId === 'hydrotherapy'
-                  ? 'CAM-A // HYDROTHERAPY WING'
-                  : zoneId === 'basement'
-                    ? 'CAM-A // FLOODED SUB-BASEMENT'
-                    : zoneId === 'sewer'
-                      ? 'CAM-A // FLOODED STORM SEWER'
-                      : 'CAM-A // CCTV SECURITY ROOM';
+              : zoneId === 'backyard'
+                ? 'CAM-A // BACKYARD FOREST'
+                : zoneId === 'infirmary'
+                  ? 'CAM-A // ST. JUDE INFIRMARY'
+                  : zoneId === 'second_floor'
+                    ? 'CAM-A // SECOND FLOOR'
+                    : zoneId === 'attic'
+                      ? 'CAM-A // SECRET ATTIC'
+                      : zoneId === 'hydrotherapy'
+                      ? 'CAM-A // HYDROTHERAPY WING'
+                      : zoneId === 'basement'
+                        ? 'CAM-A // FLOODED SUB-BASEMENT'
+                        : zoneId === 'sewer'
+                          ? 'CAM-A // FLOODED STORM SEWER'
+                          : 'CAM-A // CCTV SECURITY ROOM';
     this.cutBannerTimer = 2.4;
 
     if (this.isPlaying && !this.prologueActive) {
@@ -1359,10 +2369,32 @@ export class GameEngine {
       item.mesh.visible = false;
       item.hitBox.layers.disableAll();
       this.collectedNotes.add(item.id);
+      if (item.id === 'note_10') {
+        const mh = this.currentZone?.interactables.find(
+          (i) => i.id === 'manhole_backyard_to_sewer'
+        );
+        if (mh) {
+          const hasCrowbar = this.inventoryItems.has('item_crowbar');
+          mh.label = hasCrowbar
+            ? 'Pry Open Storm Sewer Manhole Hatch'
+            : 'Bolted Storm Sewer Manhole Hatch [Locked]';
+          mh.subLabel = hasCrowbar
+            ? 'Descend into Underground Sewer Culvert'
+            : 'Requires Heavy Crowbar (Search NE Main Storage Building)';
+        }
+      }
       this.audio.playUiSound('click');
       this.saveCheckpoint();
       this.setPaused(true);
       this.callbacks.onOpenModal({ type: 'archive', initialNoteId: item.id });
+      return;
+    }
+
+    if (item.kind === 'well') {
+      this.audio.playUiSound('click');
+      this.showWhisper(
+        'A crumbling stone well dropping into Blacklake’s storm drainage. Look inside the NE Main Storage Building for tools to pry the SE sewer manhole.'
+      );
       return;
     }
 
@@ -1411,6 +2443,40 @@ export class GameEngine {
       return;
     }
 
+    if (item.kind === 'ammo') {
+      item.collected = true;
+      item.mesh.visible = false;
+      item.hitBox.layers.disableAll();
+      this.inventoryItems.add(item.id);
+      const addedRounds =
+        item.id === 'ammo_vault' ||
+        item.id === 'ammo_vault_ante' ||
+        item.id === 'ammo_sewer_entry'
+          ? 4
+          : 2;
+      this.revolverReserve += addedRounds;
+      this.audio.playUiSound('battery_load');
+      this.showWhisper(
+        `Collected .38 Special Rounds (+${addedRounds}). Press X to reload, G to fire.`
+      );
+      this.saveCheckpoint();
+      this.emitHud();
+      return;
+    }
+
+    if (item.kind === 'deodorant') {
+      item.collected = true;
+      item.mesh.visible = false;
+      item.hitBox.layers.disableAll();
+      this.inventoryItems.add(item.id);
+      this.deodorantSprays += 3;
+      this.audio.playUiSound('battery_load');
+      this.showWhisper('Collected Aerosol Deodorant (+3 Sprays). Press C to mask scent & lure the crawler.');
+      this.saveCheckpoint();
+      this.emitHud();
+      return;
+    }
+
     if (item.kind === 'item') {
       item.collected = true;
       item.mesh.visible = false;
@@ -1432,11 +2498,58 @@ export class GameEngine {
         this.showWhisper('Picked up East Wing Keycard (Large Infirmary / Hydrotherapy).');
       } else if (item.id === 'item_infirmary_key') {
         this.showWhisper('Picked up Hydrotherapy Airlock Key.');
-        const airlockDoor = this.currentZone?.interactables.find(
-          (i) => i.id === 'door_infirmary_to_hydro'
+        const hydroDoor = this.currentZone?.interactables.find(
+          (i) => i.id === 'door_infirmary_to_hydro' || i.id === 'door_infirmary_to_second_floor'
         );
-        if (airlockDoor) {
-          airlockDoor.subLabel = 'Unlock with Hydrotherapy Airlock Key';
+        if (hydroDoor) {
+          hydroDoor.subLabel = 'Unlock with Hydrotherapy Airlock Key';
+        }
+      } else if (item.id === 'item_second_floor_hydro_card') {
+        this.showWhisper(
+          'Picked up Second Floor Elevator Keycard! Return to Main Reception Lobby to ride the Service Elevator.'
+        );
+      } else if (item.id === 'item_yard_key') {
+        this.showWhisper('Picked up Detention Supply Cage Key (unlocks NE Detention Supply Cage).');
+        const cageDoor = this.currentZone?.swingingDoors.find(
+          (d) => d.id === 'swing_cells_armory'
+        );
+        if (cageDoor && cageDoor.locked) {
+          cageDoor.interactable.subLabel = 'Unlock with Detention Supply Cage Key';
+        }
+      } else if (item.id === 'item_heavy_torch') {
+        this.showWhisper('Picked up Heavy Searchlight Torch! Press Q to toggle independent flood beam.');
+      } else if (item.id === 'item_relay_fuse') {
+        this.showWhisper('Picked up High-Voltage Relay Fuse (needed for Hydrotherapy Breaker Cabinet).');
+      } else if (item.id === 'item_crucifix') {
+        this.audio.playUiSound('crucifix_ward');
+        this.showWhisper('Picked up Ward Crucifix! Wards off stalker ambushes & slows dark sanity drain.');
+      } else if (item.id === 'item_vault_card') {
+        this.showWhisper('Picked up Vault Security Keycard (unlocks Sub-Basement CCTV Hatch).');
+      } else if (item.id === 'item_attic_ladder') {
+        this.showWhisper(
+          'Picked up Wooden Extension Ladder! Place it beneath the Ceiling Attic Hatch in SW Archive Storage.'
+        );
+        const hatch = this.currentZone?.interactables.find(
+          (i) => i.id === 'door_second_floor_to_attic'
+        );
+        if (hatch && !this.unlockedDoors.has('second_floor_attic_hatch')) {
+          hatch.subLabel = 'Place Wooden Extension Ladder & Climb Up';
+        }
+      } else if (item.id === 'item_crowbar') {
+        this.showWhisper(
+          'Picked up Heavy Steel Crowbar! Pair it with the Storm Sewer Outfall Map to pry open the SE Backyard Manhole.'
+        );
+        const mh = this.currentZone?.interactables.find(
+          (i) => i.id === 'manhole_backyard_to_sewer'
+        );
+        if (mh) {
+          const hasMap = this.collectedNotes.has('note_10');
+          mh.label = hasMap
+            ? 'Pry Open Storm Sewer Manhole Hatch'
+            : 'Bolted Storm Sewer Manhole Hatch [Locked]';
+          mh.subLabel = hasMap
+            ? 'Descend into Underground Sewer Culvert'
+            : 'Requires Storm Sewer Outfall Map (Search NE Main Storage Building)';
         }
       }
       this.saveCheckpoint();
@@ -1446,6 +2559,11 @@ export class GameEngine {
 
     if (item.kind === 'swing_door') {
       this.handleSwingDoorInteraction(item);
+      return;
+    }
+
+    if (item.kind === 'secret_switch') {
+      this.handleSecretSwitchInteraction(item);
       return;
     }
 
@@ -1518,6 +2636,18 @@ export class GameEngine {
     }
 
     if (item.kind === 'breaker') {
+      if (
+        item.targetId !== 'ward_breaker' &&
+        !this.solvedPuzzles.has('hydro_breaker') &&
+        !this.inventoryItems.has('item_relay_fuse') &&
+        !this.directorsPass
+      ) {
+        this.audio.playUiSound('locked');
+        this.showWhisper(
+          'Main relay cartridge missing! Unlock the Detention Supply Cage in The Cells for the High-Voltage Fuse.'
+        );
+        return;
+      }
       this.audio.playUiSound('click');
       this.setPaused(true);
       if (item.targetId === 'ward_breaker') {
@@ -1548,29 +2678,67 @@ export class GameEngine {
     }
 
     if (item.kind === 'master_deck') {
-      if (this.cctvActivated) {
+      if (this.vaultStage === 'idle') {
+        this.activateCctvSystem();
+        return;
+      }
+      if (this.vaultStage === 'screening') {
+        if (this.surgeryPlaybackTimer < 10.5) {
+          this.audio.playUiSound('click');
+          this.showWhisper('Incident 408 screening is still playing — watch the North Wall screen.');
+        } else {
+          this.triggerProjectorJam();
+        }
+        return;
+      }
+      if (this.vaultStage === 'jammed' || this.vaultStage === 'recording') {
+        this.audio.playUiSound('projector_jam');
         this.showWhisper(
-          this.soundOverloadDone
-            ? 'CCTV active. Run upstairs to the Sub-Basement Secret Sewer Door!'
-            : this.soundOverloadActive
-              ? 'Hit SOUND ON / MAX VOLUME on the East Rack before 0!'
-              : 'Incident 408 playback running — watch the main screen!'
+          'Tape jammed tight inside the projector! Point your camcorder directly at the North Wall screen to record it!'
         );
         return;
       }
-      this.activateCctvSystem();
+      if (this.vaultStage === 'boss_waiting_turn' || this.vaultStage === 'boss_fight') {
+        this.audio.playUiSound('locked');
+        this.showWhisper('Subject #408 is behind you — fire your .38 revolver [G] to drive it off!');
+        return;
+      }
+      this.showWhisper(
+        'Recording secured! Exit through the East Rear Grounds Stairwell into the Sanatorium Backyard.'
+      );
       return;
     }
 
     if (item.kind === 'sound_overload') {
-      this.triggerSoundOverload();
       return;
     }
 
     if (item.kind === 'sewer_exit') {
-      if (!this.soundOverloadDone) {
+      if (item.id === 'manhole_backyard_to_sewer') {
+        const hasCrowbar = this.directorsPass || this.inventoryItems.has('item_crowbar');
+        const hasSewerMap = this.directorsPass || this.collectedNotes.has('note_10');
+        if (!hasCrowbar || !hasSewerMap) {
+          this.audio.playUiSound('locked');
+          this.showWhisper(
+            !hasCrowbar && !hasSewerMap
+              ? 'Manhole cover is bolted shut! Search the NE Main Storage Building for a Crowbar and the Storm Sewer Outfall Map.'
+              : !hasCrowbar
+                ? 'Too heavy to lift by hand! Find the Heavy Steel Crowbar inside the NE Main Storage Building.'
+                : 'Need the Storm Sewer Outfall Map from the NE Main Storage Building before descending.'
+          );
+          return;
+        }
+        this.unlockedDoors.add('manhole_backyard_to_sewer');
+        this.audio.playUiSound('unlock');
+        this.showWhisper('Pried the rusted manhole cover open — dropping into the storm sewer culvert...');
+        this.enterSecretSewerTunnel();
+        return;
+      }
+      if (!this.soundOverloadDone && !this.directorsPass) {
         this.audio.playUiSound('locked');
-        this.showWhisper('The sewer outfall is locked until the CCTV purge trips upstairs.');
+        this.showWhisper(
+          'The sewer outfall is bolted until you record the CCTV feed and repel Subject #408.'
+        );
         return;
       }
       this.enterSecretSewerTunnel();
@@ -1578,12 +2746,14 @@ export class GameEngine {
     }
 
     if (item.kind === 'sewer_ladder') {
-      if (this.collectedTapes.size >= REQUIRED_TAPES_FOR_GOOD_ENDING) {
+      if (this.directorsPass || this.collectedTapes.size >= REQUIRED_TAPES_FOR_GOOD_ENDING) {
         this.climbSewerLadderToGraveyard();
       } else {
         this.audio.playUiSound('locked');
         this.audio.playUiSound('mutant_roar');
-        this.showWhisper('The overhead manhole hatch is welded shut — you needed at least 8 of 10 VHS tapes!');
+        this.showWhisper(
+          `The overhead manhole hatch is welded shut — you needed at least ${REQUIRED_TAPES_FOR_GOOD_ENDING} of ${TAPES.length} VHS tapes!`
+        );
         this.sewerSealedDeathTimer = Math.max(this.sewerSealedDeathTimer, 0.01);
       }
       return;
@@ -1705,31 +2875,42 @@ export class GameEngine {
     if (!door) return;
 
     if (door.locked) {
-      if (door.id === 'swing_secret_sewer') {
+      if (door.id === 'swing_secret_sewer' && !this.directorsPass) {
         this.audio.playUiSound('locked');
         this.showWhisper(
-          this.collectedNotes.has('note_16')
-            ? 'Former Patient’s Map: Secret Sewer Door unbolts when CCTV Sound Overload trips.'
-            : 'Concealed Sewer Door is bolted shut. Check Hydrotherapy for a drainage map & trigger CCTV below.'
+          'Sub-Basement sewer bulkhead is welded shut. Exit via the CCTV East Rear Stairwell into the Backyard to reach the storm sewer manhole.'
         );
         return;
       }
-      if (door.requiredItem && this.inventoryItems.has(door.requiredItem)) {
+      if (this.directorsPass || (door.requiredItem && this.inventoryItems.has(door.requiredItem))) {
         door.locked = false;
         this.unlockedDoors.add(door.id);
         door.isOpen = true;
         door.targetAngle = 1.52;
         door.collider.active = false;
-        item.label = item.label.replace(' [Locked]', '');
+        item.label = item.label.replace(' [Locked]', '').replace(' [Welded]', '');
         item.subLabel = 'Close Door';
+        this.mutantNavGrid.syncDynamicState(true);
+        this.mutantPathRepathTimer = 0;
         this.audio.playUiSound('unlock');
         this.audio.playDoorCreak(door.worldPos, true);
-        this.showWhisper('Unlocked Nurses’ Station with Brass Wing Key.');
+        this.emitNoiseImpulse(door.worldPos.x, door.worldPos.z, 9.0);
+        this.showWhisper(
+          this.directorsPass
+            ? `Unlocked ${item.label} with Director’s Pass.`
+            : door.requiredItem === 'item_yard_key'
+              ? 'Unlocked Detention Supply Cage with Detention Supply Cage Key.'
+              : 'Unlocked Nurses’ Station with Brass Wing Key.'
+        );
         this.saveCheckpoint();
         this.emitHud();
       } else {
         this.audio.playUiSound('locked');
-        this.showWhisper('Padlocked. Look for the Brass Wing Key in Isolation Cell 103.');
+        this.showWhisper(
+          door.requiredItem === 'item_yard_key'
+            ? 'Padlocked steel cage. Find the Detention Supply Cage Key in Cell P-05.'
+            : 'Padlocked. Look for the Brass Wing Key in Isolation Cell 103.'
+        );
       }
       return;
     }
@@ -1740,8 +2921,41 @@ export class GameEngine {
       this.pushPlayerOutOfDoor(door.collider);
     }
     door.collider.active = !door.isOpen;
+    if (!door.isOpen && this.mutantGroup.visible && this.mutantNavGrid.hasOverlap(this.mutantPos.x, this.mutantPos.z)) {
+      const safe = this.mutantNavGrid.resolveOverlap(this.mutantPos.x, this.mutantPos.z);
+      this.mutantPos.set(safe.x, 0, safe.z);
+    }
+    this.mutantNavGrid.syncDynamicState(true);
+    this.mutantPathRepathTimer = 0;
     item.subLabel = door.isOpen ? 'Close Door' : 'Open Door';
     this.audio.playDoorCreak(door.worldPos, door.isOpen);
+    this.emitNoiseImpulse(door.worldPos.x, door.worldPos.z, 8.5);
+    this.saveCheckpoint();
+    this.emitHud();
+  }
+
+  private handleSecretSwitchInteraction(item: WorldInteractable): void {
+    if (!this.currentZone || item.id !== 'switch_hidden_lab_bookshelf') return;
+    if (this.unlockedDoors.has('hidden_lab_bookshelf')) {
+      this.audio.playUiSound('click');
+      this.showWhisper('The mahogany bookcase is already slid open — step inside Dr. Mercer’s Hidden Laboratory.');
+      return;
+    }
+    this.unlockedDoors.add('hidden_lab_bookshelf');
+    this.currentZone.secretLabBookshelfOpen = true;
+    this.currentZone.secretLabBookshelfTargetZ = -10.35;
+    if (this.currentZone.secretLabBookshelfCollider) {
+      this.currentZone.secretLabBookshelfCollider.active = false;
+    }
+    item.mesh.rotation.z = 0.48;
+    item.label = 'Sliding Bookcase Open';
+    item.subLabel = 'Hidden Secret Laboratory exposed';
+    this.mutantNavGrid.syncDynamicState(true);
+    this.mutantPathRepathTimer = 0;
+    this.audio.playUiSound('unlock');
+    this.audio.playDoorCreak(new THREE.Vector3(9.62, 1.3, -13.0), true);
+    this.emitNoiseImpulse(9.62, -13.0, 10.5);
+    this.showWhisper('Mechanical latch disengaged — the heavy bookcase slid aside, exposing a Hidden Laboratory!');
     this.saveCheckpoint();
     this.emitHud();
   }
@@ -1766,6 +2980,7 @@ export class GameEngine {
     locker.interactable.label = 'Exit Steel Locker';
     locker.interactable.subLabel = 'Kill lamp to recover sanity and hide';
     this.audio.playLockerLatch(locker.insidePos, true);
+    this.emitNoiseImpulse(locker.outsidePos.x, locker.outsidePos.z, 8.5);
     this.showWhisper(
       this.flashlightOn
         ? 'Inside locker. Press F to kill your lamp while hiding.'
@@ -1787,6 +3002,7 @@ export class GameEngine {
     locker.interactable.label = 'Hide in Steel Locker';
     locker.interactable.subLabel = 'Calms panic & breaks line of sight';
     this.audio.playLockerLatch(safePos, false);
+    this.emitNoiseImpulse(safePos.x, safePos.z, 7.5);
     this.activeLocker = null;
     this.saveCheckpoint();
     this.emitHud();
@@ -1798,14 +3014,32 @@ export class GameEngine {
     if (this.solvedPuzzles.has('crypt_altar')) count++;
     if (this.inventoryItems.has('item_brass_key')) count++;
     if (this.inventoryItems.has('item_hydro_card')) count++;
+    if (this.inventoryItems.has('item_yard_key')) count++;
+    if (this.unlockedDoors.has('swing_cells_armory')) count++;
+    if (this.inventoryItems.has('item_heavy_torch')) count++;
+    if (this.inventoryItems.has('item_relay_fuse')) count++;
+    if (this.inventoryItems.has('item_crucifix')) count++;
+    if (this.inventoryItems.has('item_vault_card')) count++;
     if (this.inventoryItems.has('item_infirmary_key')) count++;
-    if (this.unlockedDoors.has('door_infirmary_to_hydro')) count++;
+    if (
+      this.unlockedDoors.has('door_infirmary_to_hydro') ||
+      this.unlockedDoors.has('door_infirmary_to_second_floor')
+    )
+      count++;
+    if (this.inventoryItems.has('item_second_floor_hydro_card')) count++;
+    if (this.unlockedDoors.has('elevator_second_floor')) count++;
+    if (this.unlockedDoors.has('hidden_lab_bookshelf')) count++;
+    if (this.inventoryItems.has('item_attic_ladder')) count++;
+    if (this.unlockedDoors.has('second_floor_attic_hatch')) count++;
     if (this.solvedPuzzles.has('hydro_breaker')) count++;
     if (this.unlockedDoors.has('door_basement_lift')) count++;
     if (this.solvedPuzzles.has('basement_valves')) count++;
-    if (this.collectedNotes.has('note_16')) count++;
     if (this.cctvActivated) count++;
     if (this.soundOverloadDone) count++;
+    if (this.unlockedDoors.has('door_vault_to_backyard')) count++;
+    if (this.inventoryItems.has('item_crowbar')) count++;
+    if (this.collectedNotes.has('note_10')) count++;
+    if (this.mutantDead) count++;
     if (this.unlockedDoors.has('graveyard_pier_gate')) count++;
     return count;
   }
@@ -1818,6 +3052,8 @@ export class GameEngine {
     this.graveyardEscapeActive = false;
     this.boatDepartureActive = false;
     this.boatDepartureTimer = 0;
+    this.elevatorRideActive = false;
+    this.elevatorRideTimer = 0;
     this.sewerSealedDeathTimer = 0;
     this.mutantState = 'idle';
     this.mutantGroup.visible = false;
@@ -1832,14 +3068,23 @@ export class GameEngine {
       tasksCompleted: this.countCompletedTasks(),
       timeSeconds: Math.round(this.elapsedTapeSeconds),
       scaresEndured: this.scaresEndured,
+      mutantDead: this.mutantDead,
     });
   }
 
-  private triggerDeath(reason: string, fromOverloadTimeout: boolean): void {
+  private triggerDeath(reason: string, fromOverloadTimeout: boolean, fromMutantKill = false): void {
     this.soundOverloadActive = false;
     this.escapeActive = false;
     this.mutantState = 'idle';
+    this.resetMutantTransientState();
     this.mutantGroup.visible = false;
+    if (fromMutantKill) {
+      try {
+        localStorage.removeItem(SAVE_STORAGE_KEY);
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
     this.audio.playUiSound('blackout_collapse');
     this.audio.playUiSound('mutant_roar');
     this.manualCutTear = 1.0;
@@ -1848,6 +3093,7 @@ export class GameEngine {
       type: 'death',
       reason,
       fromOverloadTimeout,
+      fromMutantKill,
     });
   }
 
@@ -1858,17 +3104,29 @@ export class GameEngine {
     this.sewerSealedDeathTimer = 0;
     this.boatDepartureActive = false;
     this.boatDepartureTimer = 0;
+    this.elevatorRideActive = false;
+    this.elevatorRideTimer = 0;
     this.sanity = Math.max(this.sanity, 68);
     this.battery = Math.max(this.battery, 55);
     this.stamina = 100;
+    this.mutantStunTimer = 0;
+    if (this.revolverAmmo === 0 && this.revolverReserve === 0) {
+      this.revolverAmmo = this.zoneId === 'sewer' || this.zoneId === 'vault' ? 4 : 2;
+    }
 
     if (this.zoneId === 'sewer') {
+      if (this.revolverAmmo + this.revolverReserve < 3) {
+        this.revolverAmmo = 3;
+      }
+      this.mutantDead = false;
       this.loadZone('sewer', true);
-      this.showWhisper('Sprint straight ahead down the flooded storm sewer to the vertical exit ladder!');
+      this.showWhisper(
+        'Shoot wounded Subject #408 in the culvert until it dies, then climb the south ladder!'
+      );
     } else if (this.graveyardEscapeActive) {
       this.loadZone('graveyard', true);
       this.showWhisper('Explore the foggy graveyard, align the 4 Symbol & Date dials, and pilot the pier boat.');
-    } else {
+    } else if (this.zoneId === 'vault') {
       this.cctvActivated = false;
       this.surgeryPlaybackTimer = 0;
       this.vaultDoorGrowlPlayed = false;
@@ -1876,10 +3134,20 @@ export class GameEngine {
       this.vaultBreachWaitingTurn = false;
       this.vaultBreachTurnTimer = 0;
       this.soundOverloadDone = false;
+      this.vaultStage = 'idle';
+      this.screenDubProgress = 0;
+      this.screenAimLocked = false;
+      this.vaultBossHp = this.vaultBossMaxHp;
       this.mutantState = 'idle';
       this.mutantGroup.visible = false;
       this.loadZone('vault', true);
-      this.showWhisper('Check the CCTV console and prepare to sprint to SOUND ON / MAX VOLUME.');
+      this.showWhisper(
+        'Play Incident 408 on the console, film the jammed projector screen, and repel Subject #408 with your .38!'
+      );
+    } else {
+      this.mutantVentCooldown = 8.0;
+      this.loadZone(this.zoneId, true);
+      this.showWhisper('Stay in illuminated rooms, mask your scent with deodorant [C], or hide in lockers.');
     }
     this.isPaused = false;
     this.requestPointerLock();
@@ -1924,11 +3192,20 @@ export class GameEngine {
         item.label = 'Valve A (South Trunk) [Open]';
         this.solvedPuzzles.add('basement_valves');
         this.audio.playUiSound('unlock');
-        this.showWhisper('Sub-Lake Vault Hatch unlocked in the south-east corridor.');
+        const hasCard =
+          this.unlockedDoors.has('door_basement_to_vault') ||
+          this.inventoryItems.has('item_vault_card');
+        this.showWhisper(
+          hasCard
+            ? 'CCTV Room Hatch drained! Swipe your Vault Keycard at the south-east hatch.'
+            : 'Boilers bled, but the CCTV Hatch requires the Vault Keycard from Hydrotherapy Observation.'
+        );
         const hatch = this.currentZone?.interactables.find((i) => i.id === 'door_basement_to_vault');
         if (hatch) {
-          hatch.label = 'Sub-Lake Vault Hatch';
-          hatch.subLabel = 'Descend to Projection Vault';
+          hatch.label = hasCard ? 'CCTV Room Hatch' : 'CCTV Room Hatch [Locked]';
+          hatch.subLabel = hasCard
+            ? 'Descend to CCTV Security Room'
+            : 'Requires Vault Keycard (Hydrotherapy Observation)';
         }
       }
       this.saveCheckpoint();
@@ -1999,7 +3276,7 @@ export class GameEngine {
 
   private handleDoorInteraction(item: WorldInteractable): void {
     if (item.id === 'door_gatehouse_to_reception') {
-      if (!this.unlockedDoors.has('gatehouse_main_gate')) {
+      if (!this.unlockedDoors.has('gatehouse_main_gate') && !this.directorsPass) {
         this.audio.playUiSound('locked');
         this.showWhisper('Iron gate is locked. Enter code on the keypad to the left.');
         return;
@@ -2010,8 +3287,20 @@ export class GameEngine {
       return;
     }
 
+    if (item.id === 'door_gatehouse_portico_to_reception') {
+      if (!this.unlockedDoors.has('gatehouse_main_gate') && !this.directorsPass) {
+        this.audio.playUiSound('locked');
+        this.showWhisper('Unlock the Sanatorium Iron Gate first.');
+        return;
+      }
+      this.audio.playUiSound('unlock');
+      this.loadZone('reception', true);
+      this.saveCheckpoint();
+      return;
+    }
+
     if (item.id === 'door_graveyard_to_gatehouse') {
-      if (this.graveyardEscapeActive) {
+      if (this.graveyardEscapeActive && !this.directorsPass) {
         this.audio.playUiSound('locked');
         this.showWhisper('Gatehouse Courtyard is sealed! Sprint south through the fog to the Pier Boat!');
         return;
@@ -2023,6 +3312,12 @@ export class GameEngine {
     }
 
     if (item.id === 'door_reception_to_gatehouse') {
+      if (this.directorsPass) {
+        this.audio.playUiSound('unlock');
+        this.loadZone('gatehouse', true, { x: 0, z: -4.2, yaw: 0 });
+        this.saveCheckpoint();
+        return;
+      }
       this.audio.playUiSound('locked');
       this.showWhisper(
         'Main Exterior Gate is deadbolted from outside — you cannot exit the building until you escape from within.'
@@ -2031,7 +3326,7 @@ export class GameEngine {
     }
 
     if (item.id === 'door_reception_to_infirmary') {
-      if (!this.unlockedDoors.has('door_infirmary')) {
+      if (!this.unlockedDoors.has('door_infirmary') && !this.directorsPass) {
         if (this.inventoryItems.has('item_hydro_card')) {
           this.unlockedDoors.add('door_infirmary');
           this.audio.playUiSound('unlock');
@@ -2061,6 +3356,42 @@ export class GameEngine {
       return;
     }
 
+    if (item.id === 'door_cells_to_backyard') {
+      if (this.directorsPass) {
+        this.audio.playUiSound('unlock');
+        this.loadZone('backyard', true);
+        this.saveCheckpoint();
+        return;
+      }
+      this.audio.playUiSound('locked');
+      this.showWhisper(
+        'Welded steel bulkhead. The overgrown rear grounds are sealed off from The Cells and reached via the deep CCTV Security Wing.'
+      );
+      return;
+    }
+
+    if (item.id === 'door_vault_to_backyard') {
+      if (!this.soundOverloadDone && !this.directorsPass) {
+        this.audio.playUiSound('locked');
+        this.showWhisper(
+          'Rear Grounds Stairwell is bolted shut! Play Incident 408, film the jammed projector screen, and repel Subject #408 first.'
+        );
+        return;
+      }
+      this.unlockedDoors.add('door_vault_to_backyard');
+      this.audio.playUiSound('unlock');
+      this.loadZone('backyard', true);
+      this.saveCheckpoint();
+      return;
+    }
+
+    if (item.id === 'door_backyard_to_vault') {
+      this.audio.playUiSound('unlock');
+      this.loadZone('vault', true, { x: 9.2, z: -1.2, yaw: Math.PI / 2 });
+      this.saveCheckpoint();
+      return;
+    }
+
     if (item.id === 'door_infirmary_to_reception') {
       this.audio.playUiSound('unlock');
       this.loadZone('reception', true, { x: 12.2, z: 0, yaw: Math.PI / 2 });
@@ -2068,12 +3399,87 @@ export class GameEngine {
       return;
     }
 
-    if (item.id === 'door_infirmary_to_hydro') {
-      if (!this.unlockedDoors.has('door_infirmary_to_hydro')) {
+    if (item.id === 'elevator_reception_to_second_floor') {
+      const unlocked =
+        this.directorsPass ||
+        this.unlockedDoors.has('elevator_second_floor') ||
+        this.unlockedDoors.has('door_infirmary_to_second_floor');
+      const hasCard =
+        this.directorsPass ||
+        this.inventoryItems.has('item_second_floor_hydro_card') ||
+        this.inventoryItems.has('item_elevator_card');
+      if (!unlocked) {
+        if (hasCard) {
+          this.unlockedDoors.add('elevator_second_floor');
+          this.audio.playUiSound('unlock');
+          if (this.currentZone?.elevatorGateCollider) {
+            this.currentZone.elevatorGateCollider.active = false;
+          }
+          item.label = 'Service Elevator (Floor 1)';
+          item.subLabel = 'Ride Up to Second Floor (Offices, Wards & Lab)';
+          this.setElevatorIndicatorDisplay(1, false);
+          this.showWhisper('Swiped Second Floor Elevator Keycard — riding up to Floor 2...');
+          this.startElevatorRide('up', 'second_floor');
+        } else {
+          this.audio.playUiSound('locked');
+          this.showWhisper(
+            'Service elevator locked! Search the Hydrotherapy Observation Booth for the Second Floor Elevator Keycard.'
+          );
+        }
+        return;
+      }
+      this.startElevatorRide('up', 'second_floor');
+      return;
+    }
+
+    if (item.id === 'elevator_second_floor_to_reception' || item.id === 'door_second_floor_to_infirmary') {
+      this.startElevatorRide('down', 'reception');
+      return;
+    }
+
+    if (item.id === 'door_second_floor_to_attic') {
+      if (!this.directorsPass && !this.unlockedDoors.has('second_floor_attic_hatch')) {
+        if (this.inventoryItems.has('item_attic_ladder')) {
+          this.unlockedDoors.add('second_floor_attic_hatch');
+          if (this.currentZone?.placedAtticLadder) {
+            this.currentZone.placedAtticLadder.visible = true;
+          }
+          item.label = 'Climb Into Concealed Attic';
+          item.subLabel = 'Ascend to Concealed Rafters & Clock Loft Attic';
+          this.audio.playUiSound('unlock');
+          this.showWhisper('Deployed Wooden Extension Ladder beneath the Ceiling Hatch — climbing into the Attic...');
+        } else {
+          this.audio.playUiSound('locked');
+          this.showWhisper(
+            'The ceiling attic hatch is 3.6m up. Find the Wooden Extension Ladder in the SE Orderly Equipment Room.'
+          );
+          return;
+        }
+      } else {
+        this.audio.playUiSound('unlock');
+      }
+      this.loadZone('attic', true);
+      this.saveCheckpoint();
+      return;
+    }
+
+    if (item.id === 'door_attic_to_second_floor') {
+      this.audio.playUiSound('unlock');
+      this.loadZone('second_floor', true, { x: -14.2, z: 7.7, yaw: 0 });
+      this.saveCheckpoint();
+      return;
+    }
+
+    if (item.id === 'door_infirmary_to_hydro' || item.id === 'door_infirmary_to_second_floor') {
+      if (
+        !this.directorsPass &&
+        !this.unlockedDoors.has('door_infirmary_to_hydro') &&
+        !this.unlockedDoors.has('door_infirmary_to_second_floor')
+      ) {
         if (this.inventoryItems.has('item_infirmary_key')) {
           this.unlockedDoors.add('door_infirmary_to_hydro');
           this.audio.playUiSound('unlock');
-          this.showWhisper('Unlocked Hydrotherapy Airlock Door.');
+          this.showWhisper('Unlocked Hydrotherapy Wing Airlock.');
         } else {
           this.audio.playUiSound('locked');
           this.showWhisper('Airlock locked. Search the South-West Surgical Scrub Room in the Infirmary.');
@@ -2085,7 +3491,7 @@ export class GameEngine {
       return;
     }
 
-    if (item.id === 'door_hydro_to_infirmary') {
+    if (item.id === 'door_hydro_to_infirmary' || item.id === 'door_hydro_to_second_floor') {
       this.audio.playUiSound('unlock');
       this.loadZone('infirmary', true, { x: 14.0, z: 0, yaw: Math.PI / 2 });
       this.saveCheckpoint();
@@ -2093,7 +3499,7 @@ export class GameEngine {
     }
 
     if (item.id === 'door_graveyard_pier_gate') {
-      if (!this.unlockedDoors.has('graveyard_pier_gate')) {
+      if (!this.unlockedDoors.has('graveyard_pier_gate') && !this.directorsPass) {
         this.audio.playUiSound('locked');
         this.showWhisper(
           'South Pier Gate is padlocked! Inspect the 3 fog-lit stones & enter code on the keypad beside the gate.'
@@ -2105,12 +3511,12 @@ export class GameEngine {
     }
 
     if (item.id === 'door_hydro_to_basement') {
-      if (!this.solvedPuzzles.has('hydro_breaker')) {
+      if (!this.directorsPass && !this.solvedPuzzles.has('hydro_breaker')) {
         this.audio.playUiSound('locked');
         this.showWhisper('Service lift has no power. Configure the Breaker Cabinet.');
         return;
       }
-      if (!this.unlockedDoors.has('door_basement_lift')) {
+      if (!this.directorsPass && !this.unlockedDoors.has('door_basement_lift')) {
         this.audio.playUiSound('locked');
         this.showWhisper('Lift requires 4-digit override code on the adjacent keypad.');
         return;
@@ -2122,11 +3528,23 @@ export class GameEngine {
     }
 
     if (item.id === 'door_basement_to_vault') {
-      if (!this.solvedPuzzles.has('basement_valves')) {
+      if (!this.directorsPass && !this.solvedPuzzles.has('basement_valves')) {
         this.audio.playUiSound('locked');
         this.showWhisper('Stairwell flooded. Bleed Boiler Valves B -> C -> A first.');
         return;
       }
+      if (
+        !this.directorsPass &&
+        !this.unlockedDoors.has('door_basement_to_vault') &&
+        !this.inventoryItems.has('item_vault_card')
+      ) {
+        this.audio.playUiSound('locked');
+        this.showWhisper(
+          'Vault Hatch keycard slot blinking red. Find the Vault Security Keycard in Hydrotherapy Observation.'
+        );
+        return;
+      }
+      this.unlockedDoors.add('door_basement_to_vault');
       this.audio.playUiSound('unlock');
       this.loadZone('vault', true);
       this.saveCheckpoint();
@@ -2137,7 +3555,9 @@ export class GameEngine {
       this.audio.playUiSound('unlock');
       this.loadZone('basement', true, { x: 13.8, z: 10.5, yaw: Math.PI / 2 });
       if (this.soundOverloadDone) {
-        this.showWhisper('Mutant remains disoriented! Head to the South-West Secret Sewer Door!');
+        this.showWhisper(
+          'Returned to Flooded Sub-Basement. Exit via the CCTV East Rear Stairwell into the Backyard to reach the sewer manhole.'
+        );
       }
       this.saveCheckpoint();
       return;
@@ -2153,7 +3573,11 @@ export class GameEngine {
 
   private activateCctvSystem(): void {
     this.cctvActivated = true;
+    this.vaultStage = 'screening';
     this.surgeryPlaybackTimer = 0;
+    this.screenDubProgress = 0;
+    this.screenAimLocked = false;
+    this.screenDubTickAccum = 0;
     this.vaultDoorGrowlPlayed = false;
     this.vaultBreachTriggered = false;
     this.vaultBreachWaitingTurn = false;
@@ -2166,8 +3590,8 @@ export class GameEngine {
     if (this.currentZone) {
       const deckInter = this.currentZone.interactables.find((i) => i.id === 'master_broadcast_deck');
       if (deckInter) {
-        deckInter.label = 'CCTV System [ACTIVE]';
-        deckInter.subLabel = 'Incident 408 Screening Active';
+        deckInter.label = 'Screening Incident 408...';
+        deckInter.subLabel = 'Watch North Wall Projection Screen';
       }
       if (this.currentZone.projectorSpot) {
         this.currentZone.projectorSpot.intensity = 17.5;
@@ -2177,9 +3601,6 @@ export class GameEngine {
       }
       if (this.currentZone.projectorBeamMesh) {
         this.currentZone.projectorBeamMesh.visible = true;
-      }
-      if (this.currentZone.soundButtonBeaconLight) {
-        this.currentZone.soundButtonBeaconLight.intensity = 2.4;
       }
       if (this.currentZone.vaultAnteDoor && this.playerPos.z < 10.8) {
         const door = this.currentZone.vaultAnteDoor;
@@ -2193,51 +3614,31 @@ export class GameEngine {
     }
 
     this.surgeryVideo.update(true, 0, false, false);
-    this.showWhisper('Projector online! Watch the Incident 408 screening feed...');
+    this.showWhisper('Projector online! Watch Incident 408 on the North Wall screen...');
     this.emitHud();
   }
 
-  private triggerSoundOverload(): void {
-    if (!this.cctvActivated) {
-      this.audio.playUiSound('locked');
-      this.showWhisper('Activate the CCTV Console first to retrieve the incident recordings.');
-      return;
-    }
-    if (this.soundOverloadDone) {
-      this.showWhisper('Speakers already maxed! Sprint upstairs to the South-West Secret Sewer Door!');
-      return;
-    }
-    if (!this.soundOverloadActive && !this.vaultBreachWaitingTurn) {
-      this.audio.playUiSound('click');
-      this.showWhisper('Watch the full screening until the breach behind the door!');
-      return;
+  private triggerProjectorJam(): void {
+    if (this.vaultStage !== 'screening') return;
+    this.vaultStage = 'jammed';
+    this.screenDubProgress = 0;
+    this.screenAimLocked = false;
+    this.screenDubTickAccum = 0;
+    this.surgeryPlaybackTimer = 0;
+    this.manualCutTear = 0.72;
+    this.audio.playUiSound('projector_jam');
+
+    if (this.currentZone) {
+      const deckInter = this.currentZone.interactables.find((i) => i.id === 'master_broadcast_deck');
+      if (deckInter) {
+        deckInter.label = 'Projector Cassette Jammed';
+        deckInter.subLabel = 'Aim Camcorder Directly at North Wall Screen';
+      }
     }
 
-    this.vaultBreachWaitingTurn = false;
-    this.vaultBreachTurnTimer = 0;
-    this.soundOverloadActive = false;
-    this.soundOverloadDone = true;
-    this.mutantState = 'disoriented';
-    this.unlockedDoors.add('secret_sewer_door');
-    this.manualCutTear = 0.95;
-    this.audio.playUiSound('sound_overload_blast');
-    this.audio.playUiSound('mutant_scream');
-    this.surgeryVideo.update(true, this.surgeryPlaybackTimer, false, true);
-
-    if (this.currentZone?.soundButtonBeaconLight) {
-      this.currentZone.soundButtonBeaconLight.intensity = 0.45;
-    }
-    if (this.currentZone?.vaultAnteDoor) {
-      const door = this.currentZone.vaultAnteDoor;
-      door.locked = false;
-      door.isOpen = true;
-      door.targetAngle = 1.55;
-      door.collider.active = false;
-      door.interactable.subLabel = 'Exit to Flooded Sub-Basement';
-    }
-
+    this.surgeryVideo.update(true, 0, true, false);
     this.showWhisper(
-      'LOUD SOUND OVERLOAD! Mutant screamed & is disoriented — flee into the Sub-Basement Secret Sewer Door!'
+      'The master tape jammed inside the projector! Aim your camcorder directly at the North Screen to record the footage!'
     );
     this.saveCheckpoint();
     this.emitHud();
@@ -2245,13 +3646,13 @@ export class GameEngine {
 
   private enterSecretSewerTunnel(): void {
     this.stamina = 100;
-    this.audio.playUiSound('mutant_roar');
+    this.audio.playUiSound(this.mutantDead ? 'unlock' : 'mutant_roar');
     this.loadZone('sewer', true);
     this.saveCheckpoint();
     this.showWhisper(
-      this.collectedTapes.size >= REQUIRED_TAPES_FOR_GOOD_ENDING
-        ? 'The giant mutant plunged into the sewer behind you — SPRINT [Shift] straight to the exit ladder!'
-        : 'The mutant is pursuing down the flooded culvert — run!'
+      this.mutantDead
+        ? 'Flooded storm sewer — climb the vertical exit ladder at the south shaft!'
+        : 'Wounded Subject #408 is blocking the flooded culvert ahead! Shoot it until it dies, then climb the south ladder!'
     );
     this.emitHud();
   }
@@ -2271,7 +3672,7 @@ export class GameEngine {
 
   private startBoatDeparture(): void {
     if (this.boatDepartureActive) return;
-    if (!this.unlockedDoors.has('graveyard_pier_gate')) {
+    if (!this.unlockedDoors.has('graveyard_pier_gate') && !this.directorsPass) {
       this.audio.playUiSound('locked');
       this.showWhisper('Unlock the South Pier Gate first via the Crypt & Tombstone Symbol/Date Lock.');
       return;
@@ -2281,6 +3682,56 @@ export class GameEngine {
     this.audio.playUiSound('unlock');
     this.audio.playBoatOutboard();
     this.showWhisper('Engine caught — pulling out from Blacklake pier...');
+    this.emitHud();
+  }
+
+  private setElevatorIndicatorDisplay(floor: 1 | 2 | 'transit', locked = false): void {
+    const ctx = this.currentZone?.elevatorIndicatorCtx;
+    const tex = this.currentZone?.elevatorIndicatorTex;
+    if (!ctx || !tex) return;
+    ctx.fillStyle = '#0d0d0d';
+    ctx.fillRect(0, 0, 256, 80);
+    ctx.strokeStyle = '#9ca3af';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 248, 72);
+    ctx.font = 'bold 26px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (locked) {
+      ctx.fillStyle = '#737373';
+      ctx.fillText('LOCKED · CARD', 128, 42);
+    } else {
+      ctx.fillStyle = floor === 1 ? '#f5e7b2' : '#404040';
+      ctx.fillText('1F', 64, 42);
+      ctx.fillStyle = floor === 'transit' ? '#f5e7b2' : '#525252';
+      ctx.fillText(floor === 'transit' ? '▲▼' : '·', 128, 42);
+      ctx.fillStyle = floor === 2 ? '#f5e7b2' : '#404040';
+      ctx.fillText('2F', 192, 42);
+    }
+    tex.needsUpdate = true;
+  }
+
+  private startElevatorRide(direction: 'up' | 'down', targetZone: ZoneId): void {
+    if (
+      this.elevatorRideActive ||
+      this.boatDepartureActive ||
+      this.pendingGateTransitionTimer > 0
+    ) {
+      return;
+    }
+    if (this.activeLocker) {
+      this.activeLocker = null;
+    }
+    this.elevatorRideActive = true;
+    this.elevatorRideTimer = 0;
+    this.elevatorRideDirection = direction;
+    this.elevatorRideTargetZone = targetZone;
+    this.elevatorRideSwapped = false;
+    this.elevatorGateSoundPlayed = false;
+    this.elevatorHumSoundPlayed = false;
+    this.elevatorChimeSoundPlayed = false;
+    this.hoveredInteractable = null;
+    this.audio.playUiSound('click');
     this.emitHud();
   }
 
@@ -2448,28 +3899,43 @@ export class GameEngine {
       return 'Pulling away from Blacklake Sanatorium across the fog...';
     }
     if (this.zoneId === 'sewer') {
+      if (!this.mutantDead) {
+        return `Kill wounded Subject #408 with your .38 revolver [G] (${this.sewerBossHp} left), then climb the south exit ladder!`;
+      }
       return this.collectedTapes.size >= REQUIRED_TAPES_FOR_GOOD_ENDING
-        ? 'SPRINT [Shift] down the flooded sewer and climb the vertical exit ladder!'
-        : 'Outrun the giant mutant down the flooded sewer — reach the exit hatch!';
+        ? 'Subject #408 dead! Climb the vertical exit ladder at the south end of the culvert!'
+        : `Reach the south ladder (needed ${REQUIRED_TAPES_FOR_GOOD_ENDING} of ${TAPES.length} tapes to unbolt the manhole).`;
     }
     if (this.graveyardEscapeActive) {
       return this.unlockedDoors.has('graveyard_pier_gate')
         ? 'South Pier Gate open! Walk down the wooden pier to pilot the Escape Boat.'
         : 'Inspect the 4 Tombstone & Crypt Symbol/Date markers to unbolt the South Pier Gate.';
     }
-    if (this.vaultBreachWaitingTurn) {
-      return 'MUTANT BREACHED BEHIND YOU — TURN AROUND! Loud sound at East Rack can disorient it!';
+    if (this.vaultStage === 'boss_waiting_turn') {
+      return 'BLAST DOOR BREACHED BEHIND YOU — TURN AROUND AND DRAW YOUR .38!';
     }
-    if (this.soundOverloadActive) {
-      return `MUTANT AGGRESSIVE! Sprint to East Rack & press SOUND ON / MAX VOLUME (${Math.ceil(this.soundOverloadTimer)}s)!`;
+    if (this.vaultStage === 'boss_fight') {
+      return `SUBJECT #408 ATTACKING! Fire .38 rounds [G] to drive it back (${this.vaultBossHp}/${this.vaultBossMaxHp})!`;
     }
-    if (this.soundOverloadDone) {
-      return this.zoneId === 'vault'
-        ? 'Mutant disoriented! Run upstairs to the Flooded Sub-Basement Secret Sewer Door!'
-        : 'Enter the Secret Sewer Door along the South-West Sub-Basement wall!';
+    if (this.vaultStage === 'jammed' || this.vaultStage === 'recording') {
+      return `TAPE JAMMED! Aim your camcorder directly at the North Wall Screen to record (${Math.round(this.screenDubProgress * 100)}%)!`;
     }
-    if (this.cctvActivated) {
-      return 'Watch the Incident 408 projector screening — listen closely behind the south door...';
+    if (this.vaultStage === 'cleared' || this.soundOverloadDone) {
+      if (this.zoneId === 'vault') {
+        return 'Mutant repelled! Exit through the East Rear Grounds Stairwell into the Backyard!';
+      }
+      if (this.zoneId === 'backyard') {
+        if (!this.inventoryItems.has('item_crowbar') || !this.collectedNotes.has('note_10')) {
+          return 'Search the NE Main Storage Building for the Heavy Crowbar & Storm Sewer Outfall Map.';
+        }
+        return 'Pry open the South-East Storm Sewer Manhole Hatch with your Crowbar & Sewer Map!';
+      }
+      return 'Return to the CCTV Room and exit via the East Rear Grounds Stairwell into the Backyard!';
+    }
+    if (this.vaultStage === 'screening' || this.cctvActivated) {
+      return this.surgeryPlaybackTimer >= 10.5
+        ? 'Screening finished — retrieve the master tape from the CCTV Console!'
+        : 'Watch Incident 408 on the North Wall Projector Screen...';
     }
     if (this.zoneId === 'gatehouse') {
       return this.unlockedDoors.has('gatehouse_main_gate')
@@ -2486,6 +3952,9 @@ export class GameEngine {
       return 'Return east through the cemetery gate to the Gatehouse Courtyard.';
     }
     if (this.zoneId === 'reception') {
+      if (this.inventoryItems.has('item_second_floor_hydro_card') && !this.visitedChapters.has('second_floor')) {
+        return 'Use the Service Elevator in North-East Main Reception Lobby to ascend to the Second Floor.';
+      }
       if (!this.inventoryItems.has('item_brass_key')) {
         return 'Search the Isolation Cells (101–104) or West Detention Cells for the Brass Wing Key.';
       }
@@ -2495,26 +3964,71 @@ export class GameEngine {
       return 'Proceed east into St. Jude Large Infirmary.';
     }
     if (this.zoneId === 'cells') {
-      return 'Inspect Patient Detention Cells (P-01 to P-06) & Guard Desk, or return east to Main Reception.';
+      if (!this.inventoryItems.has('item_yard_key')) {
+        return 'Search Detention Cells (P-01 to P-06) for missing VHS tapes and the Detention Supply Cage Key.';
+      }
+      if (!this.inventoryItems.has('item_relay_fuse') || !this.inventoryItems.has('item_heavy_torch')) {
+        return 'Unlock the NE Detention Supply Cage for the Heavy Searchlight Torch & High-Voltage Fuse.';
+      }
+      return 'Return east to Main Reception and proceed toward St. Jude Large Infirmary.';
+    }
+    if (this.zoneId === 'backyard') {
+      if (!this.inventoryItems.has('item_crowbar') || !this.collectedNotes.has('note_10')) {
+        return 'Search the NE Main Storage Building for the Heavy Crowbar & Storm Sewer Outfall Map.';
+      }
+      return 'Pry open the South-East Storm Sewer Manhole Hatch to enter the underground passage.';
     }
     if (this.zoneId === 'infirmary') {
       if (!this.inventoryItems.has('item_infirmary_key')) {
-        return 'Search the 14-bed Large Infirmary & South-West Scrub Room for the Hydrotherapy Airlock Key.';
+        return 'Search the 14-bed Large Infirmary & SW Scrub Room for the Hydrotherapy Airlock Key (check NW Isolation for the Crucifix).';
       }
-      return 'Unlock the East Hydrotherapy Airlock Door.';
+      return 'Unlock the East Airlock Door into the Hydrotherapy & Observation Wing.';
+    }
+    if (this.zoneId === 'second_floor') {
+      if (!this.unlockedDoors.has('hidden_lab_bookshelf')) {
+        return 'Explore the Second Floor (Staff, Offices, Wards, Storage) and pull the tilted book lever in Dr. Mercer’s Office.';
+      }
+      if (!this.collectedTapes.has('tape_12')) {
+        return 'Search Dr. Mercer’s Hidden Secret Laboratory behind the bookcase for Tape 12 & Compound 408 files.';
+      }
+      if (!this.inventoryItems.has('item_attic_ladder') && !this.unlockedDoors.has('second_floor_attic_hatch')) {
+        return 'Find the Wooden Extension Ladder in the SE Orderly Room to reach the SW Storage Ceiling Attic Hatch.';
+      }
+      if (!this.unlockedDoors.has('second_floor_attic_hatch')) {
+        return 'Use your Extension Ladder at the SW Storage Ceiling Attic Hatch to investigate the Attic.';
+      }
+      return 'Ride the Service Elevator in the Spine Corridor back down to Main Reception Lobby (or search the Attic).';
+    }
+    if (this.zoneId === 'attic') {
+      if (!this.collectedNotes.has('note_27') || !this.collectedNotes.has('note_28')) {
+        return 'Search the dusty rafters, 1954 Clock Dormer desk, and storage crates for hidden 1981 Blacklake cover-up files.';
+      }
+      return 'Descend the floor hatch ladder back to Second Floor Archive Storage.';
     }
     if (this.zoneId === 'hydrotherapy') {
+      if (!this.inventoryItems.has('item_second_floor_hydro_card')) {
+        return 'Search the Observation Booth desk for the Vault Keycard & Second Floor Elevator Keycard.';
+      }
       if (!this.solvedPuzzles.has('hydro_breaker')) {
-        return 'Inspect the Observation Booth (grab Patient Map & check NV) and set the Breaker Cabinet.';
+        if (!this.inventoryItems.has('item_relay_fuse')) {
+          return 'Breaker missing High-Voltage Fuse — unlock the Detention Supply Cage in The Cells.';
+        }
+        return 'Install the Relay Fuse at the Breaker Cabinet (I UP · II DN · III UP).';
       }
       if (!this.unlockedDoors.has('door_basement_lift')) {
         return 'Enter the 4-digit Lift Override Code (0408) at the East Service Lift.';
       }
-      return 'Take the Service Lift down into the Flooded Sub-Basement.';
+      return 'Take the Service Lift down into the Flooded Sub-Basement (or ride the Reception Elevator up to Floor 2).';
     }
     if (this.zoneId === 'basement') {
       if (!this.solvedPuzzles.has('basement_valves')) {
         return `Bleed the boiler valves in sequence: B -> C -> A (${this.valveProgress}/3 open).`;
+      }
+      if (
+        !this.unlockedDoors.has('door_basement_to_vault') &&
+        !this.inventoryItems.has('item_vault_card')
+      ) {
+        return 'Hatch drained, but requires Vault Keycard — search the Hydrotherapy Observation Booth.';
       }
       return 'Descend to the CCTV Room to turn on the CCTV cameras and retrieve the old incident recordings.';
     }
@@ -2621,6 +4135,16 @@ export class GameEngine {
       if (this.currentZone.waterUniforms) {
         this.currentZone.waterUniforms.uTime.value = this.elapsed;
       }
+      if (this.currentZone.windUniforms) {
+        this.currentZone.windUniforms.uTime.value = this.elapsed;
+      }
+      if (this.currentZone.moonLight) {
+        this.currentZone.moonLight.position.set(
+          -24 + Math.sin(this.elapsed * 0.14) * 5.5,
+          28,
+          -18 + Math.cos(this.elapsed * 0.11) * 4.5
+        );
+      }
       for (const fl of this.currentZone.flickerLights) {
         if (!fl.active) {
           fl.light.intensity = 0;
@@ -2648,13 +4172,16 @@ export class GameEngine {
       }
       if (this.zoneId !== 'gatehouse' && this.zoneId !== 'graveyard') {
         const litRatio = this.getIndoorLitRoomRatio();
-        const targetAmbient =
+        const rawNvLift = this.isRawVisualsActive() && this.nightVisionOn ? 0.48 : 0;
+        const targetAmbient = Math.max(
+          rawNvLift,
           litRatio > 0
-            ? Math.max(this.currentZone.ambientIntensity, 0.56 * litRatio)
-            : this.currentZone.ambientIntensity;
+            ? Math.max(this.currentZone.ambientIntensity, 0.32 * litRatio)
+            : this.currentZone.ambientIntensity
+        );
         const targetFog =
           litRatio > 0
-            ? this.currentZone.fogDensity * (1 - 0.68 * litRatio)
+            ? this.currentZone.fogDensity * (1 - 0.42 * litRatio)
             : this.currentZone.fogDensity;
         this.ambientLight.intensity = THREE.MathUtils.damp(
           this.ambientLight.intensity,
@@ -2663,7 +4190,12 @@ export class GameEngine {
           dt
         );
         const fog = this.scene.fog as THREE.FogExp2;
-        fog.density = THREE.MathUtils.damp(fog.density, targetFog, 14, dt);
+        fog.density = THREE.MathUtils.damp(
+          fog.density,
+          this.isRawVisualsActive() ? targetFog * 0.72 : targetFog,
+          14,
+          dt
+        );
       }
       if (
         this.currentZone.gateLeftPivot &&
@@ -2686,6 +4218,21 @@ export class GameEngine {
           door.currentAngle = THREE.MathUtils.damp(door.currentAngle, door.targetAngle, 7.5, dt);
           door.pivot.rotation.y = door.baseRotY + door.currentAngle;
         }
+      }
+      if (
+        this.currentZone.secretLabBookshelf &&
+        this.currentZone.secretLabBookshelfTargetZ !== undefined &&
+        Math.abs(
+          this.currentZone.secretLabBookshelf.position.z -
+            this.currentZone.secretLabBookshelfTargetZ
+        ) > 0.002
+      ) {
+        this.currentZone.secretLabBookshelf.position.z = THREE.MathUtils.damp(
+          this.currentZone.secretLabBookshelf.position.z,
+          this.currentZone.secretLabBookshelfTargetZ,
+          3.4,
+          dt
+        );
       }
       for (const locker of this.currentZone.lockers) {
         if (Math.abs(locker.doorCurrentAngle - locker.doorTargetAngle) > 0.002) {
@@ -2755,20 +4302,25 @@ export class GameEngine {
       }
     }
 
-    // Title screen slow haunting pan from foggy pier toward Sanatorium Iron Gate
+    // Title screen slow haunting pan from foggy pier toward the towering two-story Sanatorium
     if (!this.isPlaying) {
-      this.camera.position.set(Math.sin(this.elapsed * 0.14) * 1.4, 1.85, 7.8);
-      this.camera.lookAt(0, 1.95, -5.8);
+      this.revolverGroup.visible = false;
+      this.muzzleFlashLight.intensity = 0;
+      this.muzzleFlashMesh.visible = false;
+      this.camera.position.set(Math.sin(this.elapsed * 0.14) * 1.45, 2.05, 8.8);
+      this.camera.lookAt(0.35, 4.35, -11.8);
       this.camera.getWorldDirection(_forwardVec);
       this.camcorderSpot.position.copy(this.camera.position);
       this.camcorderSpillSpot.position.copy(this.camera.position);
-      this.camcorderTarget.position.set(0, 1.9, -6.2);
-      this.camcorderSpot.intensity = 18.0;
-      this.camcorderSpillSpot.intensity = 3.8;
+      this.camcorderTarget.position.set(0.35, 4.0, -11.8);
+      this.camcorderSpot.intensity = 22.0;
+      this.camcorderSpillSpot.intensity = 4.2;
       this.camcorderFillLight.position
         .copy(this.camera.position)
         .addScaledVector(_forwardVec, 0.9);
-      this.camcorderFillLight.intensity = 0.75;
+      this.camcorderFillLight.intensity = 0.8;
+      this.heavyTorchSpot.intensity = 0;
+      this.heavyTorchSpill.intensity = 0;
 
       this.vhsPipeline.uniforms.uTime.value = this.elapsed;
       this.vhsPipeline.uniforms.uGrain.value = this.settings.vhsGrain;
@@ -2790,13 +4342,16 @@ export class GameEngine {
 
     // Guided Boat-Pier Prologue
     if (this.prologueActive) {
+      this.revolverGroup.visible = false;
       this.prologueTimer += dt;
       if (this.prologueTimer < 3.2) {
-        this.prologueCaption = 'OCT 24 1986 // BLACKLAKE PIER';
+        this.prologueCaption = 'AUG 03 1986 // BLACKLAKE PIER';
       } else if (this.prologueTimer < 6.4) {
-        this.prologueCaption = 'The documentary crew never returned from the lower wards.';
+        this.prologueCaption =
+          'Three weeks after Mark Frost, Jane Aurelia, Charles Baron & Luke Thomas vanished...';
       } else {
-        this.prologueCaption = 'Camcorder online. Search the guard booth.';
+        this.prologueCaption =
+          'Officer Riverston: Service .38 & Camcorder online. Search the guard booth.';
       }
 
       const targetPitch = this.prologueTimer < 3.5 ? 0.08 : 0.0;
@@ -2818,6 +4373,8 @@ export class GameEngine {
         .copy(this.camera.position)
         .addScaledVector(_forwardVec, 0.7);
       this.camcorderFillLight.intensity = 0.5;
+      this.heavyTorchSpot.intensity = 0;
+      this.heavyTorchSpill.intensity = 0;
 
       this.vhsPipeline.uniforms.uTime.value = this.elapsed;
       this.vhsPipeline.uniforms.uGrain.value = this.settings.vhsGrain;
@@ -2852,6 +4409,7 @@ export class GameEngine {
 
     // Boat Departure Cutscene Animation (5.5s gliding into Blacklake fog -> Best Ending)
     if (this.boatDepartureActive) {
+      this.revolverGroup.visible = false;
       this.boatDepartureTimer += dt;
       const boat = this.currentZone?.escapeBoatGroup;
       const t = this.boatDepartureTimer;
@@ -2877,6 +4435,8 @@ export class GameEngine {
       this.camcorderSpillSpot.intensity = 3.2;
       this.camcorderFillLight.position.copy(this.camera.position).addScaledVector(_forwardVec, 0.85);
       this.camcorderFillLight.intensity = 0.65;
+      this.heavyTorchSpot.intensity = 0;
+      this.heavyTorchSpill.intensity = 0;
 
       this.vhsPipeline.uniforms.uTime.value = this.elapsed;
       this.vhsPipeline.uniforms.uGrain.value = this.settings.vhsGrain;
@@ -2896,6 +4456,158 @@ export class GameEngine {
 
       if (t >= 5.5) {
         this.triggerEnding('witness');
+      }
+      return;
+    }
+
+    // Live 3D Service Elevator Ride Choreography (Main Reception <-> Second Floor)
+    if (this.elevatorRideActive) {
+      this.revolverGroup.visible = false;
+      this.elevatorRideTimer += dt;
+      const t = this.elevatorRideTimer;
+      const goingUp = this.elevatorRideDirection === 'up';
+
+      // Target inside-cab center & gate-facing orientation for current floor (shared vertical core at x = 4.3)
+      const inReception = this.zoneId === 'reception';
+      const cabTargetX = 4.3;
+      const cabTargetZ = inReception ? 3.33 : 3.62;
+      const cabTargetYaw = inReception ? Math.PI : 0;
+
+      this.playerPos.x = THREE.MathUtils.damp(this.playerPos.x, cabTargetX, 7.5, dt);
+      this.playerPos.z = THREE.MathUtils.damp(this.playerPos.z, cabTargetZ, 7.5, dt);
+      // Shortest angular damping toward cab gate
+      let yawDelta = cabTargetYaw - this.yaw;
+      while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+      while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      this.yaw += yawDelta * (1 - Math.exp(-6.5 * dt));
+      this.pitch = THREE.MathUtils.damp(this.pitch, 0.04, 6.0, dt);
+
+      // Phase 1: Gate slides closed (0.2s -> 0.7s)
+      if (t >= 0.22 && !this.elevatorGateSoundPlayed) {
+        this.elevatorGateSoundPlayed = true;
+        this.audio.playUiSound('elevator_gate');
+        this.setElevatorIndicatorDisplay('transit', false);
+      }
+      // Phase 2: Mechanical cab hum & cable rumble (0.75s -> 2.55s)
+      if (t >= 0.75 && !this.elevatorHumSoundPlayed) {
+        this.elevatorHumSoundPlayed = true;
+        this.audio.playUiSound('elevator_hum');
+      }
+
+      // Mid-shaft seamless zone swap directly inside destination cab at t >= 1.65s
+      if (t >= 1.65 && !this.elevatorRideSwapped) {
+        this.elevatorRideSwapped = true;
+        const destSpawn =
+          this.elevatorRideTargetZone === 'second_floor'
+            ? { x: 4.3, z: 3.62, yaw: 0 }
+            : { x: 4.3, z: 3.33, yaw: Math.PI };
+        this.loadZone(this.elevatorRideTargetZone, true, destSpawn);
+        this.setElevatorIndicatorDisplay('transit', false);
+      }
+
+      // Phase 3: Arrival chime & gate opens onto destination floor (2.55s -> 3.4s)
+      if (t >= 2.55 && !this.elevatorChimeSoundPlayed) {
+        this.elevatorChimeSoundPlayed = true;
+        this.audio.playUiSound('elevator_chime');
+        this.audio.playUiSound('elevator_gate');
+        this.setElevatorIndicatorDisplay(goingUp ? 2 : 1, false);
+      }
+
+      // Animate accordion-folding scissor gate neatly inside the doorway opening
+      if (
+        this.currentZone?.elevatorGateMesh &&
+        this.currentZone.elevatorGateClosedPos &&
+        this.currentZone.elevatorGateOpenPos
+      ) {
+        let gateAlpha = 1; // 1 = closed, 0 = open
+        if (!this.elevatorRideSwapped) {
+          gateAlpha = THREE.MathUtils.clamp((t - 0.2) / 0.48, 0, 1);
+        } else if (t >= 2.6) {
+          gateAlpha = 1 - THREE.MathUtils.clamp((t - 2.6) / 0.65, 0, 1);
+        }
+        this.currentZone.elevatorGateMesh.position.lerpVectors(
+          this.currentZone.elevatorGateOpenPos,
+          this.currentZone.elevatorGateClosedPos,
+          gateAlpha
+        );
+        const closedScaleX = this.currentZone.elevatorGateClosedScaleX ?? 1.0;
+        const openScaleX = this.currentZone.elevatorGateOpenScaleX ?? 0.14;
+        this.currentZone.elevatorGateMesh.scale.x = THREE.MathUtils.lerp(
+          openScaleX,
+          closedScaleX,
+          gateAlpha
+        );
+      }
+
+      // Mechanical lift shudder + cab light voltage dip during active cable travel (0.75s -> 2.55s)
+      const movingFactor =
+        t >= 0.75 && t <= 2.55
+          ? Math.sin(((t - 0.75) / 1.8) * Math.PI)
+          : 0;
+      const cabVibrationY =
+        movingFactor * (Math.sin(t * 34) * 0.008 + Math.sin(t * 13) * 0.011) +
+        (t >= 0.75 && t <= 0.95 ? (goingUp ? -0.025 : 0.025) * Math.sin(((t - 0.75) / 0.2) * Math.PI) : 0) +
+        (t >= 2.35 && t <= 2.58 ? (goingUp ? 0.022 : -0.022) * Math.sin(((t - 2.35) / 0.23) * Math.PI) : 0);
+
+      if (this.currentZone?.elevatorBulbLight) {
+        const bulbDip =
+          movingFactor > 0.2
+            ? 1.45 + Math.sin(t * 21) * 0.45 + Math.cos(t * 37) * 0.25
+            : 2.2;
+        this.currentZone.elevatorBulbLight.intensity = Math.max(0.5, bulbDip);
+      }
+
+      this.camera.position.set(this.playerPos.x, 1.65 + cabVibrationY, this.playerPos.z);
+      const rideEuler = new THREE.Euler(this.pitch, this.yaw, movingFactor * Math.sin(t * 7) * 0.004, 'YXZ');
+      this.camera.quaternion.setFromEuler(rideEuler);
+      this.camera.getWorldDirection(_forwardVec);
+      this.camcorderSpot.position.copy(this.camera.position);
+      this.camcorderSpillSpot.position.copy(this.camera.position);
+      this.camcorderTarget.position.copy(this.camera.position).addScaledVector(_forwardVec, 8);
+      this.camcorderSpot.intensity = this.flashlightOn ? 20.0 : 0;
+      this.camcorderSpillSpot.intensity = this.flashlightOn ? 3.8 : 0;
+      this.camcorderFillLight.position.copy(this.camera.position).addScaledVector(_forwardVec, 0.85);
+      this.camcorderFillLight.intensity = 0.6;
+      this.heavyTorchSpot.intensity = 0;
+      this.heavyTorchSpill.intensity = 0;
+
+      this.vhsPipeline.uniforms.uTime.value = this.elapsed;
+      this.vhsPipeline.uniforms.uGrain.value = this.settings.vhsGrain;
+      this.vhsPipeline.uniforms.uTrackingTear.value = movingFactor > 0.15 ? 0.12 : 0.04;
+      this.vhsPipeline.uniforms.uNightVision.value = this.nightVisionOn ? 1.0 : 0.0;
+      this.vhsPipeline.uniforms.uFlash.value = 0;
+      this.vhsPipeline.uniforms.uBlackout.value = 0;
+      this.vhsPipeline.uniforms.uZoom.value = 1.0;
+      this.vhsPipeline.uniforms.uSanityWarp.value = 0;
+      this.vhsPipeline.uniforms.uLockerSlits.value = 0;
+
+      this.hudEmitAccum += dt;
+      if (this.hudEmitAccum >= 0.08) {
+        this.hudEmitAccum = 0;
+        this.emitHud(0.12, null);
+      }
+
+      if (t >= 3.35) {
+        this.elevatorRideActive = false;
+        this.elevatorRideTimer = 0;
+        if (this.currentZone?.elevatorGateMesh && this.currentZone.elevatorGateOpenPos) {
+          this.currentZone.elevatorGateMesh.position.copy(this.currentZone.elevatorGateOpenPos);
+          this.currentZone.elevatorGateMesh.scale.x =
+            this.currentZone.elevatorGateOpenScaleX ?? 0.14;
+        }
+        if (this.currentZone?.elevatorGateCollider) {
+          this.currentZone.elevatorGateCollider.active = false;
+        }
+        if (this.currentZone?.elevatorBulbLight) {
+          this.currentZone.elevatorBulbLight.intensity = 2.2;
+        }
+        this.showWhisper(
+          goingUp
+            ? 'Arrived at Second Floor — Offices, Wards & Research Wing.'
+            : 'Arrived at First Floor — Main Reception Lobby.'
+        );
+        this.saveCheckpoint();
+        this.emitHud();
       }
       return;
     }
@@ -2926,6 +4638,8 @@ export class GameEngine {
       this.camcorderSpillSpot.intensity = 5.4;
       this.camcorderFillLight.position.copy(this.camera.position).addScaledVector(_forwardVec, 0.85);
       this.camcorderFillLight.intensity = 0.95;
+      this.heavyTorchSpot.intensity = 0;
+      this.heavyTorchSpill.intensity = 0;
       this.vhsPipeline.uniforms.uTime.value = this.elapsed;
       this.vhsPipeline.uniforms.uTrackingTear.value = 0.08;
 
@@ -2937,12 +4651,6 @@ export class GameEngine {
         this.emitHud();
       }
       return;
-    }
-
-    // Keyboard turn fallback (Q)
-    const turnSpeed = 1.85;
-    if (this.keys.has('KeyQ') && !this.activeLocker) {
-      this.yaw += turnSpeed * dt;
     }
 
     // Movement (disabled while hiding inside locker)
@@ -2960,18 +4668,25 @@ export class GameEngine {
     const rawLen = Math.hypot(moveF, moveR);
     const moving = rawLen > 0.05;
     const clampedMag = Math.min(1, rawLen);
-    if (this.stamina <= 0.5) {
-      this.sprintExhausted = true;
-    } else if (this.stamina >= 20) {
-      this.sprintExhausted = false;
-    }
     const wantsSprint =
       this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprinting;
-    const sprinting = moving && wantsSprint && !this.sprintExhausted && this.stamina > 0.5;
-    if (sprinting) {
-      this.stamina = Math.max(0, this.stamina - 22 * dt);
+    let sprinting = false;
+    if (this.directorsPass) {
+      this.stamina = 100;
+      this.sprintExhausted = false;
+      sprinting = moving && wantsSprint;
     } else {
-      this.stamina = Math.min(100, this.stamina + 14 * dt);
+      if (this.stamina <= 0.5) {
+        this.sprintExhausted = true;
+      } else if (this.stamina >= 20) {
+        this.sprintExhausted = false;
+      }
+      sprinting = moving && wantsSprint && !this.sprintExhausted && this.stamina > 0.5;
+      if (sprinting) {
+        this.stamina = Math.max(0, this.stamina - 22 * dt);
+      } else {
+        this.stamina = Math.min(100, this.stamina + 14 * dt);
+      }
     }
 
     const baseSpeed = sprinting ? 4.4 : 2.65;
@@ -2999,6 +4714,13 @@ export class GameEngine {
           { x: this.playerPos.x, y: 0.1, z: this.playerPos.z },
           sprinting ? 0.34 : 0.21
         );
+        if (this.isCrawlerIndoorZone(this.zoneId)) {
+          this.emitNoiseImpulse(
+            this.playerPos.x,
+            this.playerPos.z,
+            sprinting ? 13.5 : 4.8
+          );
+        }
       }
     } else {
       this.bobPhase += dt * 1.2;
@@ -3018,10 +4740,14 @@ export class GameEngine {
         this.battery = 100;
         if (this.tape05IncidentPhase !== 'flicker' && this.lightLockoutTimer <= 0) {
           const canRestoreIr = this.isIrUnlocked() && this.preReloadNightVision;
-          if (!this.preReloadFlashlight && !canRestoreIr) {
+          const canRestoreTorch =
+            (this.directorsPass || this.inventoryItems.has('item_heavy_torch')) &&
+            this.preReloadHeavyTorch;
+          if (!this.preReloadFlashlight && !canRestoreIr && !canRestoreTorch) {
             this.flashlightOn = true;
           } else {
             this.flashlightOn = this.preReloadFlashlight;
+            this.heavyTorchOn = canRestoreTorch;
             this.nightVisionOn = canRestoreIr;
           }
           this.syncNvVisibility();
@@ -3035,11 +4761,13 @@ export class GameEngine {
       const diffCfg = DIFFICULTY_CONFIG[normalizeDifficulty(this.settings.difficulty)];
       let drainRate = 0.02;
       if (this.flashlightOn) drainRate += 0.14;
+      if (this.heavyTorchOn) drainRate += 0.22;
       if (this.nightVisionOn) drainRate += 1.05;
       this.battery = Math.max(0, this.battery - drainRate * diffCfg.batteryDrainMult * dt);
       if (this.battery <= 0) {
-        if (this.flashlightOn || this.nightVisionOn) {
+        if (this.flashlightOn || this.heavyTorchOn || this.nightVisionOn) {
           this.flashlightOn = false;
+          this.heavyTorchOn = false;
           this.nightVisionOn = false;
           this.syncNvVisibility();
           this.audio.playUiSound('locked');
@@ -3048,17 +4776,7 @@ export class GameEngine {
       }
     }
 
-    // Automatic Secret Sewer Tunnel entry once stepping inside the unlocked sewer chamber
-    if (
-      this.zoneId === 'basement' &&
-      this.soundOverloadDone &&
-      this.playerPos.z >= 17.6 &&
-      this.playerPos.x >= -12.8 &&
-      this.playerPos.x <= -6.2
-    ) {
-      this.enterSecretSewerTunnel();
-      return;
-    }
+    // Legacy Sub-Basement SW sewer auto-entry disabled (sewer now entered via SE Backyard Manhole)
 
     // Sewer Tunnel Ladder shaft check at South End (z >= 23.6)
     if (this.zoneId === 'sewer' && this.playerPos.z >= 23.6 && Math.abs(this.playerPos.x) <= 2.3) {
@@ -3069,7 +4787,7 @@ export class GameEngine {
         this.sewerSealedDeathTimer = 0.01;
         this.audio.playUiSound('locked');
         this.audio.playUiSound('mutant_roar');
-        this.showWhisper('The manhole grate above the ladder is welded shut — you needed at least 8 of 10 VHS tapes!');
+        this.showWhisper(`The manhole grate above the ladder is welded shut — you needed at least ${REQUIRED_TAPES_FOR_GOOD_ENDING} of ${TAPES.length} VHS tapes!`);
       }
     }
 
@@ -3106,7 +4824,7 @@ export class GameEngine {
     }
     this.updateTape05Incident(dt);
 
-    // CCTV Room Screening Video Playback, Projector Light, Behind-Door Growl & Breach Loop
+    // CCTV Room Screening Video Playback, Projector Jam, Screen Dubbing & Boss Breach Loop
     if (this.zoneId === 'vault' && this.cctvActivated && this.currentZone) {
       const bounceFlicker =
         0.88 + Math.sin(this.elapsed * 31) * 0.07 + Math.cos(this.elapsed * 17) * 0.05;
@@ -3120,108 +4838,127 @@ export class GameEngine {
         this.currentZone.projectorBeamMesh.visible = true;
       }
 
-      if (!this.soundOverloadDone) {
-        this.surgeryPlaybackTimer += dt;
-        this.surgeryVideo.update(
-          true,
-          this.surgeryPlaybackTimer,
-          this.soundOverloadActive || this.vaultBreachWaitingTurn,
-          false
-        );
+      this.surgeryPlaybackTimer += dt;
+      const isJamPhase = this.vaultStage === 'jammed' || this.vaultStage === 'recording';
+      const isDubDoneOrBoss =
+        this.vaultStage === 'boss_waiting_turn' ||
+        this.vaultStage === 'boss_fight' ||
+        this.vaultStage === 'cleared';
+      this.surgeryVideo.update(true, this.surgeryPlaybackTimer, isJamPhase, isDubDoneOrBoss);
 
-        // 11.5s: Mutant crawling and guttural growls emanate from behind the south CCTV door
-        if (this.surgeryPlaybackTimer >= 11.5 && !this.vaultDoorGrowlPlayed) {
+      if (this.vaultStage === 'screening') {
+        if (this.surgeryPlaybackTimer >= 10.5 && !this.vaultDoorGrowlPlayed) {
           this.vaultDoorGrowlPlayed = true;
           this.audio.playSpatialCue('mutant_crawl_growl', { x: 0, y: 0.9, z: 13.0 });
-          this.manualCutTear = Math.max(this.manualCutTear, 0.48);
-          this.showWhisper(
-            'Wet crawling and deep growls echoed right behind the south CCTV door...'
+          this.manualCutTear = Math.max(this.manualCutTear, 0.42);
+          const deckInter = this.currentZone.interactables.find(
+            (i) => i.id === 'master_broadcast_deck'
           );
-        }
-
-        // 14.0s: Mutant tears open the south CCTV door and enters aggressively
-        if (this.surgeryPlaybackTimer >= 14.0 && !this.vaultBreachTriggered) {
-          this.vaultBreachTriggered = true;
-          if (this.currentZone.vaultAnteDoor) {
-            const door = this.currentZone.vaultAnteDoor;
-            door.locked = false;
-            door.isOpen = true;
-            door.targetAngle = 1.55;
-            door.collider.active = false;
-            door.interactable.subLabel = 'Breached Open';
-            this.audio.playDoorCreak(door.worldPos, true);
-          }
-          this.audio.playSpatialCue('mutant_crawl_growl', { x: 0, y: 1.1, z: 10.5 });
-          this.mutantState = 'aggressive';
-          this.mutantPos.set(0, 0, 9.6);
-          this.mutantGroup.visible = true;
-          this.vaultBreachWaitingTurn = true;
-          this.vaultBreachTurnTimer = 4.0;
-          this.manualCutTear = 0.9;
-          if (this.currentZone.soundButtonBeaconLight) {
-            this.currentZone.soundButtonBeaconLight.intensity = 3.2;
+          if (deckInter) {
+            deckInter.label = 'Retrieve Master Tape from Projector';
+            deckInter.subLabel = 'Reel finished — eject cassette';
           }
           this.showWhisper(
-            'The blast door burst open behind you — TURN AROUND! Loud sound can disorient the mutant!'
+            'Incident 408 reel finished! Retrieve the master tape from the CCTV Console.'
           );
           this.emitHud();
         }
+      } else if (this.vaultStage === 'jammed' || this.vaultStage === 'recording') {
+        this.camera.getWorldDirection(_forwardVec);
+        const sx = 0 - this.camera.position.x;
+        const sy = 1.92 - this.camera.position.y;
+        const sz = -3.74 - this.camera.position.z;
+        const sDist = Math.hypot(sx, sy, sz) || 1;
+        const sDot = (sx * _forwardVec.x + sy * _forwardVec.y + sz * _forwardVec.z) / sDist;
+        const minDot = this.targetZoom > 1.2 ? 0.72 : 0.78;
+        const aimedAtScreen =
+          sDist <= 16.5 && sDot >= minDot && !this.hasWallOcclusion(0, -3.5);
 
-        // Start 10s countdown when player turns toward the door/mutant OR after 4s fail-safe
-        if (this.vaultBreachWaitingTurn) {
-          this.vaultBreachTurnTimer -= dt;
-          const lookX = -Math.sin(this.yaw);
-          const lookZ = -Math.cos(this.yaw);
-          const toMutX = this.mutantPos.x - this.playerPos.x;
-          const toMutZ = this.mutantPos.z - this.playerPos.z;
-          const toMutLen = Math.hypot(toMutX, toMutZ) || 1;
-          const dot = (lookX * toMutX + lookZ * toMutZ) / toMutLen;
-          if (dot > 0.35 || this.vaultBreachTurnTimer <= 0) {
-            this.vaultBreachWaitingTurn = false;
-            this.soundOverloadActive = true;
-            this.soundOverloadTimer = 10.0;
-            this.soundOverloadLastWholeSec = 10;
-            this.audio.playUiSound('mutant_roar');
-            this.manualCutTear = 0.85;
+        if (aimedAtScreen) {
+          this.screenAimLocked = true;
+          this.vaultStage = 'recording';
+          const dubRate = this.targetZoom > 1.2 ? 1 / 3.2 : 1 / 4.6;
+          this.screenDubProgress = Math.min(1, this.screenDubProgress + dt * dubRate);
+          this.screenDubTickAccum += dt;
+          if (this.screenDubTickAccum >= 0.72) {
+            this.screenDubTickAccum = 0;
+            this.audio.playUiSound('screen_dub_tick');
+          }
+          if (this.screenDubProgress >= 1) {
+            this.screenDubProgress = 1;
+            this.screenAimLocked = false;
+            this.vaultStage = 'boss_waiting_turn';
+            this.vaultBreachTriggered = true;
+            this.vaultBreachWaitingTurn = true;
+            this.vaultBreachTurnTimer = 3.5;
+            this.vaultBossHp = this.vaultBossMaxHp;
+            if (this.currentZone.vaultAnteDoor) {
+              const door = this.currentZone.vaultAnteDoor;
+              door.locked = false;
+              door.isOpen = true;
+              door.targetAngle = 1.55;
+              door.collider.active = false;
+              door.interactable.subLabel = 'Breached Open';
+              this.audio.playDoorCreak(door.worldPos, true);
+              this.mutantNavGrid.syncDynamicState(true);
+            }
+            this.audio.playSpatialCue('mutant_crawl_growl', { x: 0, y: 0.9, z: 10.5 });
+            this.resetMutantTransientState();
+            this.mutantState = 'vault_boss';
+            this.mutantPos.set(0, 0, 9.8);
+            const safeStart = this.mutantNavGrid.resolveOverlap(this.mutantPos.x, this.mutantPos.z);
+            this.mutantPos.set(safeStart.x, 0, safeStart.z);
+            this.mutantHeadingYaw = Math.atan2(
+              this.playerPos.x - this.mutantPos.x,
+              this.playerPos.z - this.mutantPos.z
+            );
+            this.mutantGroup.visible = true;
+            this.manualCutTear = 0.92;
             this.showWhisper(
-              'LOUD SOUND DISORIENTS IT! Sprint to East Rack & press SOUND ON / MAX VOLUME!'
+              'Recording complete! The blast door burst open behind you — TURN AROUND!'
             );
             this.emitHud();
           }
+        } else {
+          this.screenAimLocked = false;
         }
-
-        if (this.soundOverloadActive) {
-          this.soundOverloadTimer -= dt;
-          const wholeSec = Math.ceil(this.soundOverloadTimer);
-          if (wholeSec < this.soundOverloadLastWholeSec && wholeSec > 0) {
-            this.soundOverloadLastWholeSec = wholeSec;
-            this.audio.playUiSound('countdown_tick');
-          }
-          if (this.soundOverloadTimer <= 0) {
-            this.soundOverloadTimer = 0;
-            if (!this.directorsPass) {
-              this.triggerDeath(
-                'You failed to trigger SOUND ON / MAX VOLUME before the mutant tore across the CCTV room.',
-                true
-              );
-              return;
-            }
-          }
+      } else if (this.vaultStage === 'boss_waiting_turn') {
+        this.vaultBreachTurnTimer -= dt;
+        const lookX = -Math.sin(this.yaw);
+        const lookZ = -Math.cos(this.yaw);
+        const toMutX = this.mutantPos.x - this.playerPos.x;
+        const toMutZ = this.mutantPos.z - this.playerPos.z;
+        const toMutLen = Math.hypot(toMutX, toMutZ) || 1;
+        const dot = (lookX * toMutX + lookZ * toMutZ) / toMutLen;
+        if (dot > 0.35 || this.vaultBreachTurnTimer <= 0) {
+          this.vaultBreachWaitingTurn = false;
+          this.vaultStage = 'boss_fight';
+          this.audio.playUiSound('mutant_roar');
+          this.manualCutTear = 0.85;
+          this.showWhisper(
+            'Subject #408 is crawling at you! Shoot it with your .38 revolver [G] until it retreats!'
+          );
+          this.emitHud();
         }
-      } else {
-        // Post-overload loop keeps the projector screen lit while the mutant stays disoriented
-        this.surgeryPlaybackTimer += dt;
-        this.surgeryVideo.update(true, this.surgeryPlaybackTimer, false, true);
       }
+    } else {
+      this.screenAimLocked = false;
     }
 
-    // Dedicated Mutant AI State Machine (Aggressive / Disoriented / Sewer Pursuit)
+    // Update player scent breadcrumbs, active deodorant clouds & aerosol mist puffs
+    this.updateScentAndDeodorant(dt);
+
+    // Dedicated Mutant AI State Machine (Part 4 Sensory Crawler / Part 5 Vault & Sewer Bosses / Dead)
     this.updateMutantBehavior(dt);
+
+    const rawVisuals = this.isRawVisualsActive();
 
     // Smooth optical zoom, subtle sprint push, & camcorder FOV
     this.zoomLevel = THREE.MathUtils.damp(this.zoomLevel, this.targetZoom, 8.5, dt);
     const targetSprintFov =
-      !Boolean(this.activeLocker) && sprinting && !this.settings.reducedFlash ? 4.5 : 0;
+      !Boolean(this.activeLocker) && sprinting && !this.settings.reducedFlash && !rawVisuals
+        ? 4.5
+        : 0;
     this.sprintFovOffset = THREE.MathUtils.damp(this.sprintFovOffset, targetSprintFov, 7.0, dt);
     const targetFov = (62 + this.sprintFovOffset) / this.zoomLevel;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
@@ -3240,6 +4977,8 @@ export class GameEngine {
       this.tape05IncidentPhase !== 'none' ||
       graveyardSafeFinale;
     const diffCfg = DIFFICULTY_CONFIG[normalizeDifficulty(this.settings.difficulty)];
+    const playerInLitRoom = this.getIndoorLitRoomRatio() > 0.25;
+    const hasCrucifix = this.inventoryItems.has('item_crucifix');
     const dirOut = this.currentZone
       ? this.director.update(
           dt,
@@ -3253,14 +4992,17 @@ export class GameEngine {
           this.nightVisionOn,
           this.zoomLevel,
           this.escapeActive,
-          this.settings.reducedFlash,
+          this.settings.reducedFlash || rawVisuals,
           this.sanity,
           isHiding,
           this.audio,
           this.directorsPass,
           suppressDirectorStalker,
           graveyardSafeFinale,
-          diffCfg.sanityDropMult
+          diffCfg.sanityDropMult,
+          playerInLitRoom,
+          this.heavyTorchOn,
+          hasCrucifix
         )
       : {
           tension: 0.1,
@@ -3273,24 +5015,29 @@ export class GameEngine {
           cameraNudgePitch: 0,
           batteryDrain: 0,
           scareTriggered: false,
+          crucifixWarded: false,
           doorSlamTriggered: false,
           sanityDelta: 0,
           sanityWarp: 0,
           blackoutTriggered: false,
         };
 
-    this.previewLightsBlackout = dirOut.lightsBlackout;
+    this.previewLightsBlackout = rawVisuals ? 1.0 : dirOut.lightsBlackout;
     if (this.tape05IncidentPhase === 'none') {
       this.sanity = THREE.MathUtils.clamp(this.sanity + dirOut.sanityDelta, 0, 100);
     } else {
       this.sanity = THREE.MathUtils.clamp(this.sanity, 18, 100);
     }
-    this.lastSanityWarp = dirOut.sanityWarp;
+    this.lastSanityWarp = rawVisuals ? 0 : dirOut.sanityWarp;
+
+    if (dirOut.crucifixWarded) {
+      this.audio.playUiSound('crucifix_ward');
+    }
 
     if (dirOut.scareTriggered) {
       this.scaresEndured += 1;
       this.battery = Math.max(6, this.battery - dirOut.batteryDrain * diffCfg.batteryDrainMult);
-      if (!this.settings.reducedFlash && !this.activeLocker) {
+      if (!this.settings.reducedFlash && !rawVisuals && !this.activeLocker) {
         this.yaw += dirOut.cameraNudgeYaw;
         this.pitch = THREE.MathUtils.clamp(
           this.pitch + dirOut.cameraNudgePitch,
@@ -3300,16 +5047,23 @@ export class GameEngine {
       }
     }
 
-    if (dirOut.blackoutTriggered && this.tape05IncidentPhase === 'none') {
+    if (dirOut.blackoutTriggered && this.tape05IncidentPhase === 'none' && !rawVisuals) {
       this.triggerSignalBlackout();
       return;
+    }
+
+    if (rawVisuals) {
+      this.manualCutTear = 0;
+      this.blackoutFlashTimer = 0;
+      this.blackoutBanner = null;
+      this.cutBanner = null;
     }
 
     // Camera position with handheld sway/bob, turn roll inertia, & dip during 2.5s battery swap
     const reloadEase = this.batteryReloading
       ? Math.sin(Math.min(1, this.batteryReloadTimer / this.batteryReloadDuration) * Math.PI)
       : 0;
-    const motionAtten = this.settings.reducedFlash ? 0.35 : 1.0;
+    const motionAtten = this.settings.reducedFlash || rawVisuals ? 0.35 : 1.0;
     const bobAmp = isHiding
       ? 0.004
       : (moving ? (sprinting ? 0.055 : 0.032) : 0.008) * motionAtten;
@@ -3319,11 +5073,11 @@ export class GameEngine {
 
     const yawRate = THREE.MathUtils.clamp((this.yaw - this.prevYawForBank) / Math.max(0.001, dt), -6, 6);
     this.prevYawForBank = this.yaw;
-    const maxBank = isHiding || this.settings.reducedFlash ? 0 : 0.022;
+    const maxBank = isHiding || this.settings.reducedFlash || rawVisuals ? 0 : 0.022;
     const targetBank = THREE.MathUtils.clamp(-yawRate * 0.0045, -maxBank, maxBank);
     this.rollBank = THREE.MathUtils.damp(this.rollBank, targetBank, 9.0, dt);
     const stepRoll =
-      isHiding || this.settings.reducedFlash
+      isHiding || this.settings.reducedFlash || rawVisuals
         ? 0
         : Math.cos(this.bobPhase) * (moving ? (sprinting ? 0.014 : 0.0065) : 0.0015);
 
@@ -3381,9 +5135,69 @@ export class GameEngine {
       .addScaledVector(_forwardVec, 0.55);
     this.camcorderFillLight.intensity = this.flashlightOn
       ? 0.95 * lowFlicker * incidentFlicker
-      : this.nightVisionOn
-        ? 0.72 * incidentFlicker
-        : approachGlow * 0.35;
+      : this.heavyTorchOn
+        ? 1.15 * lowFlicker * incidentFlicker
+        : this.nightVisionOn
+          ? 0.72 * incidentFlicker
+          : approachGlow * 0.35;
+
+    this.heavyTorchSpot.position.copy(this.camera.position);
+    this.heavyTorchSpill.position.copy(this.camera.position);
+    this.heavyTorchSpot.intensity = this.heavyTorchOn ? 58.0 * lowFlicker * incidentFlicker : 0;
+    this.heavyTorchSpill.intensity = this.heavyTorchOn ? 11.0 * lowFlicker * incidentFlicker : 0;
+
+    // Revolver tactical timers, reload & viewmodel recoil animation
+    if (this.revolverShotCooldown > 0) {
+      this.revolverShotCooldown = Math.max(0, this.revolverShotCooldown - dt);
+    }
+    if (this.muzzleFlashTimer > 0) {
+      this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
+    }
+    if (this.mutantStunTimer > 0) {
+      this.mutantStunTimer = Math.max(0, this.mutantStunTimer - dt);
+    }
+    this.recoilKick = Math.max(0, this.recoilKick - dt * 5.2);
+    if (this.revolverReloading) {
+      this.revolverReloadTimer += dt;
+      if (this.revolverReloadTimer >= this.revolverReloadDuration) {
+        const needed = this.revolverMax - this.revolverAmmo;
+        const loaded = Math.min(needed, this.revolverReserve);
+        this.revolverAmmo += loaded;
+        this.revolverReserve -= loaded;
+        this.revolverReloading = false;
+        this.revolverReloadTimer = 0;
+        this.audio.playUiSound('click');
+        this.showWhisper(`.38 Cylinder loaded (${this.revolverAmmo}/${this.revolverMax}).`);
+        this.saveCheckpoint();
+        this.emitHud();
+      }
+    }
+    const showWeapon = !isHiding && this.pendingGateTransitionTimer <= 0;
+    this.revolverGroup.visible = showWeapon;
+    if (showWeapon) {
+      const gunReloadDip = this.revolverReloading
+        ? Math.sin(Math.min(1, this.revolverReloadTimer / this.revolverReloadDuration) * Math.PI)
+        : 0;
+      this.revolverGroup.position.set(
+        0.24 + swayX * 0.16,
+        -0.22 - Math.abs(bobY) * 0.25 - gunReloadDip * 0.14 + this.recoilKick * 0.015,
+        -0.44 + this.recoilKick * 0.065
+      );
+      this.revolverGroup.rotation.set(
+        this.recoilKick * 0.34 - gunReloadDip * 0.52,
+        0.08,
+        -gunReloadDip * 0.36
+      );
+      this.muzzleFlashLight.intensity =
+        this.muzzleFlashTimer > 0 ? 14.0 * (this.muzzleFlashTimer / 0.075) : 0;
+      this.muzzleFlashMesh.visible = this.muzzleFlashTimer > 0;
+      if (this.muzzleFlashMesh.visible) {
+        this.muzzleFlashMesh.rotation.z = this.elapsed * 45;
+      }
+    } else {
+      this.muzzleFlashLight.intensity = 0;
+      this.muzzleFlashMesh.visible = false;
+    }
 
     // Sync HRTF AudioListener to camera orientation
     this.audio.updateListener(
@@ -3498,6 +5312,7 @@ export class GameEngine {
 
       if (this.tape05IncidentTimer <= 0) {
         this.flashlightOn = false;
+        this.heavyTorchOn = false;
         this.nightVisionOn = false;
         this.syncNvVisibility();
         this.lightLockoutTimer = 3.0;
@@ -3595,17 +5410,475 @@ export class GameEngine {
     }
   }
 
-  private updateMutantBehavior(dt: number): void {
-    if (this.mutantState === 'idle') {
-      this.mutantGroup.visible = false;
+  private isCrawlerIndoorZone(zoneId: ZoneId): boolean {
+    return (
+      zoneId === 'reception' ||
+      zoneId === 'cells' ||
+      zoneId === 'infirmary' ||
+      zoneId === 'second_floor' ||
+      zoneId === 'hydrotherapy' ||
+      zoneId === 'basement'
+    );
+  }
+
+  private isPointInLitRoom(x: number, z: number): boolean {
+    if (!this.currentZone || this.zoneId === 'gatehouse' || this.zoneId === 'graveyard') {
+      return false;
+    }
+    for (const fl of this.currentZone.flickerLights) {
+      if (!fl.active || !fl.roomBounds || fl.light.intensity <= 0.5) continue;
+      for (const b of fl.roomBounds) {
+        if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private pickDarkIndoorPoint(minDist: number, maxDist: number): THREE.Vector3 {
+    const pt = this.mutantNavGrid.pickDarkPoint(this.playerPos.x, this.playerPos.z, minDist, maxDist);
+    return new THREE.Vector3(pt.x, 0, pt.z);
+  }
+
+  private resetMutantTransientState(): void {
+    this.mutantPath = [];
+    this.mutantPathIndex = 0;
+    this.mutantPathRepathTimer = 0;
+    this.mutantPathGoalKey = '';
+    this.mutantStuckProgressTimer = 0;
+    this.mutantLastProgressPos.copy(this.mutantPos);
+    this.mutantAttackPhase = 'none';
+    this.mutantAttackTimer = 0;
+    this.mutantAttackTotal = 0;
+    this.mutantAttackCooldown = 0;
+    this.mutantLungeHitApplied = false;
+    this.mutantLungeWallCrash = false;
+  }
+
+  private dampAngle(current: number, target: number, speed: number, dt: number): number {
+    let diff = (target - current) % (Math.PI * 2);
+    if (diff > Math.PI) diff -= Math.PI * 2;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    const factor = 1 - Math.exp(-speed * dt);
+    return current + diff * factor;
+  }
+
+  private moveMutantWithCollision(
+    dirX: number,
+    dirZ: number,
+    distance: number,
+    allowLit: boolean
+  ): boolean {
+    const len = Math.hypot(dirX, dirZ);
+    if (len < 1e-5 || distance <= 0) return false;
+    const nx = dirX / len;
+    const nz = dirZ / len;
+    const subSteps = Math.max(1, Math.ceil(distance / 0.12));
+    const stepLen = distance / subSteps;
+    let blocked = false;
+
+    for (let s = 0; s < subSteps; s++) {
+      let movedThisStep = false;
+      const candX = this.mutantPos.x + nx * stepLen;
+      if (
+        !this.mutantNavGrid.hasOverlap(candX, this.mutantPos.z, MUTANT_BODY_RADIUS) &&
+        (allowLit || !this.isPointInLitRoom(candX, this.mutantPos.z))
+      ) {
+        this.mutantPos.x = candX;
+        movedThisStep = true;
+      }
+      const candZ = this.mutantPos.z + nz * stepLen;
+      if (
+        !this.mutantNavGrid.hasOverlap(this.mutantPos.x, candZ, MUTANT_BODY_RADIUS) &&
+        (allowLit || !this.isPointInLitRoom(this.mutantPos.x, candZ))
+      ) {
+        this.mutantPos.z = candZ;
+        movedThisStep = true;
+      }
+      if (!movedThisStep) {
+        blocked = true;
+        break;
+      }
+    }
+    return !blocked;
+  }
+
+  private stepMutantWithPath(
+    goalX: number,
+    goalZ: number,
+    speed: number,
+    dt: number,
+    allowLit: boolean,
+    repathInterval = 0.4
+  ): { movedDist: number; steerX: number; steerZ: number; stuck: boolean } {
+    // Always guarantee mutant center is never trapped inside a wall/closed door
+    if (this.mutantNavGrid.hasOverlap(this.mutantPos.x, this.mutantPos.z, MUTANT_BODY_RADIUS)) {
+      const safe = this.mutantNavGrid.resolveOverlap(
+        this.mutantPos.x,
+        this.mutantPos.z,
+        MUTANT_BODY_RADIUS
+      );
+      this.mutantPos.set(safe.x, 0, safe.z);
+      this.mutantPath = [];
+      this.mutantPathRepathTimer = 0;
+    }
+
+    this.mutantPathRepathTimer -= dt;
+    const goalKey = `${Math.round(goalX * 1.4)},${Math.round(goalZ * 1.4)},${allowLit ? 1 : 0}`;
+    if (
+      this.mutantPathRepathTimer <= 0 ||
+      this.mutantPathIndex >= this.mutantPath.length ||
+      goalKey !== this.mutantPathGoalKey
+    ) {
+      this.mutantPath = this.mutantNavGrid.findPath(
+        this.mutantPos.x,
+        this.mutantPos.z,
+        goalX,
+        goalZ,
+        allowLit
+      );
+      this.mutantPathIndex = 0;
+      this.mutantPathRepathTimer = repathInterval;
+      this.mutantPathGoalKey = goalKey;
+    }
+
+    while (this.mutantPathIndex < this.mutantPath.length) {
+      const wp = this.mutantPath[this.mutantPathIndex];
+      if (Math.hypot(wp.x - this.mutantPos.x, wp.z - this.mutantPos.z) < 0.42) {
+        this.mutantPathIndex++;
+      } else {
+        break;
+      }
+    }
+
+    const activeWp =
+      this.mutantPathIndex < this.mutantPath.length
+        ? this.mutantPath[this.mutantPathIndex]
+        : { x: goalX, z: goalZ };
+
+    const dx = activeWp.x - this.mutantPos.x;
+    const dz = activeWp.z - this.mutantPos.z;
+    const distToWp = Math.hypot(dx, dz);
+
+    const prevX = this.mutantPos.x;
+    const prevZ = this.mutantPos.z;
+    if (distToWp > 0.08 && speed > 0) {
+      const maxStep = Math.min(distToWp, speed * dt);
+      this.moveMutantWithCollision(dx, dz, maxStep, allowLit);
+      const targetYaw = Math.atan2(dx, dz);
+      this.mutantHeadingYaw = this.dampAngle(this.mutantHeadingYaw, targetYaw, 10.5, dt);
+    }
+
+    const movedDist = Math.hypot(this.mutantPos.x - prevX, this.mutantPos.z - prevZ);
+
+    // Stuck detection: if progress stalls for >0.6s while trying to move, force fresh repath
+    let stuck = false;
+    if (speed > 0.25 && distToWp > 0.25) {
+      this.mutantStuckProgressTimer += dt;
+      if (this.mutantStuckProgressTimer >= 0.65) {
+        const netProg = Math.hypot(
+          this.mutantPos.x - this.mutantLastProgressPos.x,
+          this.mutantPos.z - this.mutantLastProgressPos.z
+        );
+        this.mutantLastProgressPos.copy(this.mutantPos);
+        this.mutantStuckProgressTimer = 0;
+        if (netProg < 0.14) {
+          stuck = true;
+          this.mutantPath = [];
+          this.mutantPathRepathTimer = 0;
+        }
+      }
+    } else {
+      this.mutantStuckProgressTimer = 0;
+      this.mutantLastProgressPos.copy(this.mutantPos);
+    }
+
+    return {
+      movedDist,
+      steerX: distToWp > 0.05 ? dx / distToWp : Math.sin(this.mutantHeadingYaw),
+      steerZ: distToWp > 0.05 ? dz / distToWp : Math.cos(this.mutantHeadingYaw),
+      stuck,
+    };
+  }
+
+  private beginMutantWindup(isBoss: boolean): void {
+    const diff = normalizeDifficulty(this.settings.difficulty);
+    const dur = isBoss
+      ? diff === 'easy'
+        ? 0.85
+        : diff === 'hard'
+          ? 0.66
+          : 0.75
+      : diff === 'easy'
+        ? 0.92
+        : diff === 'hard'
+          ? 0.7
+          : 0.8;
+    this.mutantAttackPhase = 'windup';
+    this.mutantAttackTimer = dur;
+    this.mutantAttackTotal = dur;
+    this.mutantLungeHitApplied = false;
+    this.mutantLungeWallCrash = false;
+
+    const toPx = this.playerPos.x - this.mutantPos.x;
+    const toPz = this.playerPos.z - this.mutantPos.z;
+    const len = Math.hypot(toPx, toPz) || 1;
+    this.mutantLungeDirX = toPx / len;
+    this.mutantLungeDirZ = toPz / len;
+    this.mutantHeadingYaw = Math.atan2(this.mutantLungeDirX, this.mutantLungeDirZ);
+
+    this.audio.playSpatialCue(
+      'mutant_attack_shriek',
+      { x: this.mutantPos.x, y: 0.45, z: this.mutantPos.z },
+      1.15
+    );
+    this.manualCutTear = Math.max(this.manualCutTear, 0.55);
+  }
+
+  private clearScentAndDeodorantVisuals(): void {
+    this.playerScentTrail = [];
+    for (const c of this.deodorantClouds) {
+      this.deodorantSprayGroup.remove(c.decalMesh);
+      (c.decalMesh.material as THREE.Material).dispose();
+    }
+    this.deodorantClouds = [];
+    for (const p of this.deodorantPuffs) {
+      this.deodorantSprayGroup.remove(p.mesh);
+      (p.mesh.material as THREE.Material).dispose();
+    }
+    this.deodorantPuffs = [];
+  }
+
+  public sprayDeodorant(): void {
+    if (
+      !this.isPlaying ||
+      this.isPaused ||
+      this.prologueActive ||
+      this.boatDepartureActive ||
+      this.elevatorRideActive ||
+      this.pendingGateTransitionTimer > 0
+    ) {
+      return;
+    }
+    this.audio.resume();
+    if (this.activeLocker) {
+      this.audio.playUiSound('locked');
+      this.showWhisper('Step outside the locker to spray deodorant.');
+      return;
+    }
+    if (!this.directorsPass && this.deodorantSprays <= 0) {
+      this.audio.playUiSound('locked');
+      this.showWhisper('Out of aerosol deodorant! Search desks & scrub rooms for cans.');
+      this.emitHud();
       return;
     }
 
-    this.mutantGroup.visible = true;
-    const dx = this.playerPos.x - this.mutantPos.x;
-    const dz = this.playerPos.z - this.mutantPos.z;
-    const dist = Math.hypot(dx, dz);
+    if (!this.directorsPass) {
+      this.deodorantSprays -= 1;
+    }
+    this.scentMaskTimer = Math.max(this.scentMaskTimer, 18.0);
+    this.audio.playUiSound('deodorant_spray');
 
+    this.camera.getWorldDirection(_forwardVec);
+    const flatX = _forwardVec.x;
+    const flatZ = _forwardVec.z;
+    const flatLen = Math.hypot(flatX, flatZ) || 1;
+    const fx = flatX / flatLen;
+    const fz = flatZ / flatLen;
+
+    // Find hit surface up to 2.2m forward (wall or floor) without clipping inside colliders
+    let hitWall = false;
+    let spotX = this.playerPos.x + fx * 1.1;
+    let spotZ = this.playerPos.z + fz * 1.1;
+    for (let step = 0.45; step <= 2.25; step += 0.2) {
+      const tx = this.playerPos.x + fx * step;
+      const tz = this.playerPos.z + fz * step;
+      if (this.hasActiveOverlap(tx, tz)) {
+        hitWall = true;
+        break;
+      }
+      spotX = tx;
+      spotZ = tz;
+    }
+
+    // Mask player's recent scent trail around the sprayed area
+    for (const crumb of this.playerScentTrail) {
+      if (Math.hypot(crumb.x - spotX, crumb.z - spotZ) <= 4.6) {
+        crumb.masked = true;
+      }
+    }
+
+    const decalMat = new THREE.MeshBasicMaterial({
+      color: 0xe6e6e6,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const decalMesh = new THREE.Mesh(this.deodorantDecalGeo, decalMat);
+    if (hitWall) {
+      decalMesh.position.set(spotX, 1.05, spotZ);
+      decalMesh.lookAt(this.playerPos.x, 1.05, this.playerPos.z);
+    } else {
+      decalMesh.position.set(spotX, 0.03, spotZ);
+      decalMesh.rotation.x = -Math.PI / 2;
+    }
+    this.deodorantSprayGroup.add(decalMesh);
+    this.deodorantClouds.push({
+      x: spotX,
+      z: spotZ,
+      radius: 5.5,
+      remaining: 38.0,
+      decalMesh,
+    });
+    if (this.deodorantClouds.length > 8) {
+      const oldest = this.deodorantClouds.shift();
+      if (oldest) {
+        this.deodorantSprayGroup.remove(oldest.decalMesh);
+        (oldest.decalMesh.material as THREE.Material).dispose();
+      }
+    }
+
+    // Visual pressurized mist burst in front of camera
+    for (let i = 0; i < 12; i++) {
+      const pMat = new THREE.MeshBasicMaterial({
+        color: 0xf0f0f0,
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+      });
+      const puff = new THREE.Mesh(this.deodorantPuffGeo, pMat);
+      puff.position
+        .copy(this.camera.position)
+        .addScaledVector(_forwardVec, 0.42)
+        .add(new THREE.Vector3((Math.random() - 0.5) * 0.14, -0.14 + (Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.14));
+      puff.scale.setScalar(0.55 + Math.random() * 0.5);
+      this.deodorantSprayGroup.add(puff);
+      this.deodorantPuffs.push({
+        mesh: puff,
+        vx: _forwardVec.x * (1.8 + Math.random() * 1.1) + (Math.random() - 0.5) * 0.6,
+        vy: _forwardVec.y * (1.2 + Math.random() * 0.8) + (Math.random() - 0.5) * 0.35,
+        vz: _forwardVec.z * (1.8 + Math.random() * 1.1) + (Math.random() - 0.5) * 0.6,
+        life: 0,
+        maxLife: 0.75 + Math.random() * 0.4,
+      });
+    }
+
+    if (this.mutantState === 'crawling_stalker' && this.mutantAttackPhase === 'windup') {
+      this.mutantAttackPhase = 'none';
+      this.mutantAttackTimer = 0;
+      this.mutantAttackCooldown = 1.6;
+      this.mutantPath = [];
+      this.mutantPathRepathTimer = 0;
+    }
+
+    this.showWhisper(
+      this.mutantState === 'crawling_stalker'
+        ? 'Sprayed deodorant mist! Your scent is masked & the blind crawler is drawn to the wall/floor.'
+        : 'Sprayed aerosol deodorant — scent masked for 18s.'
+    );
+    this.saveCheckpoint();
+    this.emitHud();
+  }
+
+  private updateScentAndDeodorant(dt: number): void {
+    if (this.scentMaskTimer > 0) {
+      this.scentMaskTimer = Math.max(0, this.scentMaskTimer - dt);
+    }
+
+    if (this.mutantCrawlMaulCooldown > 0) {
+      this.mutantCrawlMaulCooldown = Math.max(0, this.mutantCrawlMaulCooldown - dt);
+    }
+
+    // Record player scent trail breadcrumbs indoors (skipped while hiding in locker)
+    if (!this.activeLocker && this.isCrawlerIndoorZone(this.zoneId)) {
+      this.scentTrailAccum += dt;
+      const lastCrumb = this.playerScentTrail[this.playerScentTrail.length - 1];
+      const movedFromLast = lastCrumb
+        ? Math.hypot(this.playerPos.x - lastCrumb.x, this.playerPos.z - lastCrumb.z)
+        : 99;
+      if (movedFromLast >= 1.15 || this.scentTrailAccum >= 1.8) {
+        this.scentTrailAccum = 0;
+        const nearDecoy = this.deodorantClouds.some(
+          (c) => Math.hypot(c.x - this.playerPos.x, c.z - this.playerPos.z) < 4.0
+        );
+        this.playerScentTrail.push({
+          x: this.playerPos.x,
+          z: this.playerPos.z,
+          time: this.elapsed,
+          masked: this.scentMaskTimer > 0 || nearDecoy,
+        });
+        if (this.playerScentTrail.length > 26) {
+          this.playerScentTrail.shift();
+        }
+      }
+    }
+    while (this.playerScentTrail.length > 0 && this.elapsed - this.playerScentTrail[0].time > 26.0) {
+      this.playerScentTrail.shift();
+    }
+
+    // Decay active deodorant decoy clouds
+    for (let i = this.deodorantClouds.length - 1; i >= 0; i--) {
+      const c = this.deodorantClouds[i];
+      c.remaining -= dt;
+      if (c.remaining <= 0) {
+        this.deodorantSprayGroup.remove(c.decalMesh);
+        (c.decalMesh.material as THREE.Material).dispose();
+        this.deodorantClouds.splice(i, 1);
+      } else {
+        const mat = c.decalMesh.material as THREE.MeshBasicMaterial;
+        mat.opacity = Math.min(0.34, (c.remaining / 10.0) * 0.34);
+      }
+    }
+
+    // Animate airborne aerosol mist puffs
+    for (let i = this.deodorantPuffs.length - 1; i >= 0; i--) {
+      const p = this.deodorantPuffs[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        this.deodorantSprayGroup.remove(p.mesh);
+        (p.mesh.material as THREE.Material).dispose();
+        this.deodorantPuffs.splice(i, 1);
+      } else {
+        const u = p.life / p.maxLife;
+        p.mesh.position.x += p.vx * dt * (1 - u * 0.65);
+        p.mesh.position.y += p.vy * dt * (1 - u * 0.65);
+        p.mesh.position.z += p.vz * dt * (1 - u * 0.65);
+        p.mesh.scale.setScalar(0.6 + u * 2.4);
+        (p.mesh.material as THREE.MeshBasicMaterial).opacity = 0.46 * (1 - u);
+      }
+    }
+  }
+
+  private emitNoiseImpulse(x: number, z: number, radius: number): void {
+    this.noiseImpulses.push({ x, z, radius, time: this.elapsed });
+    if (this.noiseImpulses.length > 8) {
+      this.noiseImpulses.shift();
+    }
+  }
+
+  private updateMutantBehavior(dt: number): void {
+    while (this.noiseImpulses.length > 0 && this.elapsed - this.noiseImpulses[0].time > 7.5) {
+      this.noiseImpulses.shift();
+    }
+
+    if (this.crucifixWardCooldown > 0) {
+      this.crucifixWardCooldown = Math.max(0, this.crucifixWardCooldown - dt);
+    }
+    if (this.mutantAttackCooldown > 0) {
+      this.mutantAttackCooldown = Math.max(0, this.mutantAttackCooldown - dt);
+    }
+
+    if (this.mutantState === 'idle' || this.elevatorRideActive) {
+      if (this.mutantState === 'idle') this.mutantGroup.visible = false;
+      return;
+    }
+
+    const bodyPivot = this.mutantGroup.userData.bodyPivot as THREE.Group | undefined;
     const pelvisGroup = this.mutantGroup.userData.pelvisGroup as THREE.Group | undefined;
     const leftLeg = this.mutantGroup.userData.leftLeg as THREE.Group | undefined;
     const rightLeg = this.mutantGroup.userData.rightLeg as THREE.Group | undefined;
@@ -3613,109 +5886,797 @@ export class GameEngine {
     const headGroup = this.mutantGroup.userData.headGroup as THREE.Group | undefined;
     const leftArm = this.mutantGroup.userData.leftArm as THREE.Group | undefined;
     const rightArm = this.mutantGroup.userData.rightArm as THREE.Group | undefined;
+    const jawMesh = this.mutantGroup.userData.jawMesh as THREE.Group | undefined;
+    const spineSegments = this.mutantGroup.userData.spineSegments as THREE.Mesh[] | undefined;
 
-    if (this.mutantState === 'aggressive' || this.mutantState === 'sewer_pursuit') {
-      const isSewer = this.mutantState === 'sewer_pursuit';
-      const hasRequiredTapes = this.collectedTapes.size >= REQUIRED_TAPES_FOR_GOOD_ENDING;
-      const waitingTurn = !isSewer && this.vaultBreachWaitingTurn;
-      const speed = waitingTurn ? 0 : !isSewer ? 2.15 : hasRequiredTapes ? 2.48 : 2.78;
-      if (!waitingTurn && dist > 0.15) {
-        this.mutantPos.x += (dx / dist) * speed * dt;
-        this.mutantPos.z += (dz / dist) * speed * dt;
-      } else if (waitingTurn) {
-        // Menacing aggressive posture at breached doorway before rushing the player
-        this.mutantPos.x = Math.sin(this.elapsed * 3.8) * 0.45;
+    if (this.mutantState === 'dead') {
+      this.mutantGroup.visible = true;
+      this.mutantGroup.position.set(this.mutantPos.x, 0.08, this.mutantPos.z);
+      if (bodyPivot) {
+        bodyPivot.position.set(0, 0, 0);
+        bodyPivot.rotation.set(0.18, 0.35, Math.PI * 0.48);
       }
+      if (jawMesh) jawMesh.rotation.x = 0.45;
+      if (leftArm) leftArm.rotation.x = -0.9;
+      if (rightArm) rightArm.rotation.x = -1.2;
+      return;
+    }
+
+    if (bodyPivot) {
+      bodyPivot.position.set(0, 0, -0.26);
+      bodyPivot.rotation.set(0, 0, 0);
+    }
+
+    if (this.mutantState === 'vent_hidden') {
+      this.mutantGroup.visible = false;
+      if (
+        !this.directorsPass &&
+        !this.cctvActivated &&
+        !this.soundOverloadDone &&
+        this.tape05IncidentPhase === 'none' &&
+        this.isCrawlerIndoorZone(this.zoneId)
+      ) {
+        this.mutantVentCooldown -= dt;
+        if (this.mutantVentCooldown <= 0) {
+          const spawn = this.pickDarkIndoorPoint(9.5, 16.5);
+          if (
+            !this.mutantNavGrid.hasOverlap(spawn.x, spawn.z) &&
+            !this.isPointInLitRoom(spawn.x, spawn.z)
+          ) {
+            this.mutantPos.copy(spawn);
+            this.resetMutantTransientState();
+            this.mutantState = 'crawling_stalker';
+            this.mutantSubMode = 'patrol';
+            this.mutantSearchLocker = null;
+            this.mutantSearchTimer = 0;
+            this.mutantLightExposure = 0;
+            this.mutantPatrolPhaseTimer = 26.0;
+            this.mutantPatrolTarget.copy(this.pickDarkIndoorPoint(4.5, 12.5));
+            this.mutantHeadingYaw = Math.atan2(
+              this.mutantPatrolTarget.x - this.mutantPos.x,
+              this.mutantPatrolTarget.z - this.mutantPos.z
+            );
+            this.mutantStepTimer = 0.3;
+            this.mutantBreathTimer = 1.1;
+            this.mutantGroup.visible = true;
+            this.audio.playSpatialCue(
+              'mutant_crawl_scrape',
+              { x: this.mutantPos.x, y: 0.3, z: this.mutantPos.z },
+              0.75
+            );
+          } else {
+            this.mutantVentCooldown = 3.0;
+          }
+        }
+      }
+      return;
+    }
+
+    this.mutantGroup.visible = true;
+    const dx = this.playerPos.x - this.mutantPos.x;
+    const dz = this.playerPos.z - this.mutantPos.z;
+    const dist = Math.hypot(dx, dz);
+    const closeness = THREE.MathUtils.clamp(1 - dist / 18.0, 0, 1);
+
+    // Distance-scaled ragged breathing loop (faster & sharper as the mutant closes in)
+    this.mutantBreathTimer -= dt;
+    if (this.mutantBreathTimer <= 0 && dist < 20.0) {
+      const isBossMode = this.mutantState === 'vault_boss' || this.mutantState === 'sewer_boss';
+      const maxIntv = isBossMode ? 1.95 : 2.95;
+      const minIntv = isBossMode ? 0.68 : 0.82;
+      this.mutantBreathTimer =
+        this.mutantAttackPhase === 'recover'
+          ? 0.58
+          : THREE.MathUtils.lerp(maxIntv, minIntv, closeness);
+      this.audio.playSpatialCue(
+        'mutant_ragged_breath',
+        { x: this.mutantPos.x, y: 0.45, z: this.mutantPos.z },
+        0.45 + closeness * 0.95
+      );
+    }
+
+    const applyCrawlPose = (
+      mode: 'crawl' | 'flee' | 'windup' | 'lunge' | 'recover' | 'stunned',
+      speedScale = 1
+    ) => {
+      if (mode === 'windup') {
+        const progress =
+          this.mutantAttackTotal > 0
+            ? 1 - this.mutantAttackTimer / this.mutantAttackTotal
+            : 0.5;
+        const coil = Math.sin(Math.min(1, progress) * Math.PI * 0.5);
+        this.mutantGroup.position.set(this.mutantPos.x, 0.14 - coil * 0.03, this.mutantPos.z);
+        this.mutantGroup.rotation.set(0, this.mutantHeadingYaw, 0);
+        if (pelvisGroup) pelvisGroup.rotation.z = Math.sin(this.elapsed * 26) * 0.06;
+        if (leftLeg) leftLeg.rotation.x = 1.48;
+        if (rightLeg) rightLeg.rotation.x = 1.48;
+        if (torsoGroup) torsoGroup.rotation.x = 1.05 - coil * 0.14;
+        if (headGroup) {
+          headGroup.rotation.x = -0.64;
+          headGroup.rotation.z = Math.sin(this.elapsed * 34) * 0.24;
+        }
+        if (jawMesh) jawMesh.rotation.x = 0.78 + Math.abs(Math.sin(this.elapsed * 18)) * 0.16;
+        if (spineSegments) {
+          for (let i = 0; i < spineSegments.length; i++) {
+            spineSegments[i].rotation.z = Math.sin(this.elapsed * 22 - i * 0.4) * 0.07;
+          }
+        }
+        if (leftArm) {
+          leftArm.rotation.x = -2.35;
+          leftArm.rotation.z = -0.44;
+        }
+        if (rightArm) {
+          rightArm.rotation.x = -2.35;
+          rightArm.rotation.z = 0.44;
+        }
+        return;
+      }
+
+      if (mode === 'lunge') {
+        this.mutantGroup.position.set(this.mutantPos.x, 0.34, this.mutantPos.z);
+        this.mutantGroup.rotation.set(0, this.mutantHeadingYaw, 0);
+        if (pelvisGroup) pelvisGroup.rotation.z = 0;
+        if (leftLeg) leftLeg.rotation.x = 0.62;
+        if (rightLeg) rightLeg.rotation.x = 0.62;
+        if (torsoGroup) torsoGroup.rotation.x = 1.66;
+        if (headGroup) {
+          headGroup.rotation.x = -1.08;
+          headGroup.rotation.z = 0;
+        }
+        if (jawMesh) jawMesh.rotation.x = 0.85;
+        if (leftArm) {
+          leftArm.rotation.x = -1.15;
+          leftArm.rotation.z = -0.22;
+        }
+        if (rightArm) {
+          rightArm.rotation.x = -1.15;
+          rightArm.rotation.z = 0.22;
+        }
+        return;
+      }
+
+      if (mode === 'recover' || mode === 'stunned') {
+        const heave = Math.sin(this.elapsed * 11);
+        this.mutantGroup.position.set(this.mutantPos.x, 0.16, this.mutantPos.z);
+        this.mutantGroup.rotation.set(0, this.mutantHeadingYaw, 0);
+        if (pelvisGroup) pelvisGroup.rotation.z = heave * 0.08;
+        if (leftLeg) leftLeg.rotation.x = 1.28;
+        if (rightLeg) rightLeg.rotation.x = 1.28;
+        if (torsoGroup) torsoGroup.rotation.x = 1.24 + heave * 0.07;
+        if (headGroup) {
+          headGroup.rotation.x = -0.74;
+          headGroup.rotation.z = Math.sin(this.elapsed * 16) * (mode === 'stunned' ? 0.34 : 0.16);
+        }
+        if (jawMesh) jawMesh.rotation.x = 0.45 + Math.abs(heave) * 0.28;
+        if (leftArm) {
+          leftArm.rotation.x = -1.98;
+          leftArm.rotation.z = -0.3;
+        }
+        if (rightArm) {
+          rightArm.rotation.x = -1.98;
+          rightArm.rotation.z = 0.3;
+        }
+        return;
+      }
+
+      const isFlee = mode === 'flee';
+      const crawlFreq = (isFlee ? 15.0 : 6.4) * speedScale;
+      const crawlPhase = this.elapsed * crawlFreq;
       this.mutantGroup.position.set(
         this.mutantPos.x,
-        waitingTurn ? 0 : Math.abs(Math.sin(this.elapsed * 14)) * 0.08,
+        0.21 + Math.abs(Math.sin(crawlPhase)) * 0.038,
         this.mutantPos.z
       );
-      this.mutantGroup.lookAt(this.playerPos.x, 0, this.playerPos.z);
+      this.mutantGroup.rotation.set(0, this.mutantHeadingYaw, 0);
 
-      // Towering hunched pursuit stride with hind-leg gallop & doorway thrashing
-      const legStride = waitingTurn ? Math.sin(this.elapsed * 9) * 0.22 : Math.sin(this.elapsed * 14) * 0.58;
-      if (pelvisGroup) {
-        pelvisGroup.rotation.z = waitingTurn
-          ? Math.sin(this.elapsed * 12) * 0.08
-          : Math.sin(this.elapsed * 14) * 0.1;
+      if (pelvisGroup) pelvisGroup.rotation.z = Math.sin(crawlPhase) * 0.15;
+      if (leftLeg) leftLeg.rotation.x = 1.15 - Math.sin(crawlPhase) * 0.28;
+      if (rightLeg) rightLeg.rotation.x = 1.15 + Math.sin(crawlPhase) * 0.28;
+      if (torsoGroup) torsoGroup.rotation.x = 1.46 + Math.sin(crawlPhase * 2) * 0.05;
+      if (headGroup) {
+        headGroup.rotation.x = -0.92;
+        headGroup.rotation.z =
+          Math.sin(this.elapsed * 14) *
+          (isFlee ? 0.3 : this.mutantSubMode === 'search_locker' ? 0.24 : 0.14);
       }
-      if (leftLeg) leftLeg.rotation.x = legStride;
-      if (rightLeg) rightLeg.rotation.x = -legStride;
-      if (torsoGroup) {
-        torsoGroup.rotation.x = waitingTurn
-          ? 0.45 + Math.sin(this.elapsed * 18) * 0.22
-          : 0.65 + Math.sin(this.elapsed * 16) * 0.12;
+      if (jawMesh) {
+        jawMesh.rotation.x =
+          0.18 + Math.abs(Math.sin(this.elapsed * 4.2)) * (0.24 + closeness * 0.22);
       }
-      if (headGroup) headGroup.rotation.z = Math.sin(this.elapsed * 24) * 0.24;
+      if (spineSegments) {
+        for (let i = 0; i < spineSegments.length; i++) {
+          spineSegments[i].rotation.z = Math.sin(crawlPhase - i * 0.45) * 0.09;
+        }
+      }
       if (leftArm) {
-        leftArm.rotation.x = waitingTurn
-          ? -1.25 + Math.sin(this.elapsed * 19) * 0.55
-          : Math.sin(this.elapsed * 14) * 0.68;
-        leftArm.rotation.z = waitingTurn ? -0.25 : 0;
+        leftArm.rotation.x = -1.78 + Math.sin(crawlPhase) * 0.62;
+        leftArm.rotation.z = -0.18;
       }
       if (rightArm) {
-        rightArm.rotation.x = waitingTurn
-          ? -1.25 - Math.sin(this.elapsed * 19) * 0.55
-          : -Math.sin(this.elapsed * 14) * 0.68;
-        rightArm.rotation.z = waitingTurn ? 0.25 : 0;
+        rightArm.rotation.x = -1.78 - Math.sin(crawlPhase) * 0.62;
+        rightArm.rotation.z = 0.18;
+      }
+    };
+
+    if (this.mutantState === 'crawling_stalker' || this.mutantState === 'fleeing_vent') {
+      const isFleeing = this.mutantState === 'fleeing_vent';
+      const inLitRoomNow = this.isPointInLitRoom(this.mutantPos.x, this.mutantPos.z);
+
+      // Light burn check (even during windup/recover, strong light repels the stalker)
+      if (!isFleeing) {
+        this.camera.getWorldDirection(_forwardVec);
+        const vx = this.mutantPos.x - this.camera.position.x;
+        const vy = 0.42 - this.camera.position.y;
+        const vz = this.mutantPos.z - this.camera.position.z;
+        const beamDist = Math.hypot(vx, vy, vz) || 1;
+        const dot = (vx * _forwardVec.x + vy * _forwardVec.y + vz * _forwardVec.z) / beamDist;
+        const maxBeamDist = this.heavyTorchOn ? 15.5 : 10.5;
+        const minDot = this.heavyTorchOn ? 0.8 : 0.85;
+        const hitByBeam =
+          !this.activeLocker &&
+          (this.flashlightOn || this.heavyTorchOn) &&
+          beamDist <= maxBeamDist &&
+          dot >= minDot &&
+          !this.hasWallOcclusion(this.mutantPos.x, this.mutantPos.z);
+
+        const prevExposure = this.mutantLightExposure;
+        if (inLitRoomNow || hitByBeam) {
+          const windupBonus = this.mutantAttackPhase === 'windup' ? 1.45 : 1.0;
+          this.mutantLightExposure +=
+            dt * (inLitRoomNow ? 2.8 : this.heavyTorchOn ? 1.95 : 1.2) * windupBonus;
+          if (prevExposure < 0.2 && this.mutantLightExposure >= 0.2) {
+            this.audio.playSpatialCue('mutant_light_hiss', {
+              x: this.mutantPos.x,
+              y: 0.45,
+              z: this.mutantPos.z,
+            });
+          }
+          if (this.mutantLightExposure >= 0.78) {
+            this.mutantState = 'fleeing_vent';
+            this.mutantAttackPhase = 'none';
+            this.mutantAttackTimer = 0;
+            this.mutantPath = [];
+            this.mutantPathRepathTimer = 0;
+            this.mutantSearchLocker = null;
+            this.mutantSearchTimer = 0;
+            this.mutantRetreatTarget.copy(this.pickDarkIndoorPoint(11.0, 17.0));
+            this.mutantPatrolPhaseTimer = 4.2;
+            this.mutantLightExposure = 0;
+            this.audio.playSpatialCue('mutant_light_hiss', {
+              x: this.mutantPos.x,
+              y: 0.45,
+              z: this.mutantPos.z,
+            });
+            this.showWhisper(
+              inLitRoomNow
+                ? 'Room lights burned the mutant — it scrambled toward dark shadow vents!'
+                : 'Your beam drove the crawling mutant back into shadow vents!'
+            );
+            return;
+          }
+        } else {
+          this.mutantLightExposure = Math.max(0, this.mutantLightExposure - dt * 0.7);
+        }
       }
 
+      // Active telegraphed lunge phases for crawling_stalker
+      if (!isFleeing && this.mutantAttackPhase !== 'none') {
+        if (this.mutantAttackPhase === 'windup') {
+          this.mutantAttackTimer -= dt;
+          // Abort cleanly if player escaped into a lit room or locker
+          if (
+            this.activeLocker ||
+            this.scentMaskTimer > 0 ||
+            this.isPointInLitRoom(this.playerPos.x, this.playerPos.z)
+          ) {
+            this.mutantAttackPhase = 'none';
+            this.mutantAttackTimer = 0;
+            this.mutantAttackCooldown = 1.2;
+            return;
+          }
+          // Track player heading during first 55% of crouch windup, then lock vector so player can sidestep!
+          if (this.mutantAttackTimer > this.mutantAttackTotal * 0.45) {
+            const tx = this.playerPos.x - this.mutantPos.x;
+            const tz = this.playerPos.z - this.mutantPos.z;
+            const tlen = Math.hypot(tx, tz) || 1;
+            this.mutantLungeDirX = tx / tlen;
+            this.mutantLungeDirZ = tz / tlen;
+            this.mutantHeadingYaw = this.dampAngle(
+              this.mutantHeadingYaw,
+              Math.atan2(this.mutantLungeDirX, this.mutantLungeDirZ),
+              14.0,
+              dt
+            );
+          }
+          applyCrawlPose('windup');
+          this.manualCutTear = Math.max(this.manualCutTear, 0.58);
+          if (this.mutantAttackTimer <= 0) {
+            this.mutantAttackPhase = 'lunge';
+            this.mutantAttackTimer = 0.36;
+            this.mutantAttackTotal = 0.36;
+            this.mutantLungeHitApplied = false;
+            this.mutantLungeWallCrash = false;
+            this.audio.playSpatialCue(
+              'mutant_crawl_scrape',
+              { x: this.mutantPos.x, y: 0.3, z: this.mutantPos.z },
+              1.35
+            );
+          }
+          return;
+        }
+
+        if (this.mutantAttackPhase === 'lunge') {
+          this.mutantAttackTimer -= dt;
+          const lungeSpeed = 7.4;
+          const clearStep = this.moveMutantWithCollision(
+            this.mutantLungeDirX,
+            this.mutantLungeDirZ,
+            lungeSpeed * dt,
+            false
+          );
+          if (!clearStep) {
+            this.mutantLungeWallCrash = true;
+            this.audio.playSpatialCue(
+              'mutant_crawl_scrape',
+              { x: this.mutantPos.x, y: 0.3, z: this.mutantPos.z },
+              1.2
+            );
+          }
+
+          const hitDist = Math.hypot(
+            this.playerPos.x - this.mutantPos.x,
+            this.playerPos.z - this.mutantPos.z
+          );
+          if (
+            !this.mutantLungeHitApplied &&
+            hitDist <= 0.92 &&
+            !this.activeLocker &&
+            !this.isPointInLitRoom(this.playerPos.x, this.playerPos.z)
+          ) {
+            this.mutantLungeHitApplied = true;
+            if (this.inventoryItems.has('item_crucifix') && this.crucifixWardCooldown <= 0) {
+              this.crucifixWardCooldown = 55.0;
+              this.audio.playUiSound('crucifix_ward');
+              this.mutantState = 'fleeing_vent';
+              this.mutantAttackPhase = 'none';
+              this.mutantPath = [];
+              this.mutantRetreatTarget.copy(this.pickDarkIndoorPoint(11.0, 17.0));
+              this.mutantPatrolPhaseTimer = 4.2;
+              this.showWhisper(
+                'Your Chapel Crucifix flared ice-cold, shattering its lunge! (Recharging 55s)'
+              );
+              return;
+            }
+            const diff = normalizeDifficulty(this.settings.difficulty);
+            const lacerationDmg = diff === 'easy' ? 42 : 55;
+            if (this.sanity <= lacerationDmg && !this.directorsPass) {
+              this.triggerDeath(
+                'Subject #408 caught you with a lunging ambush in the unlit corridor.',
+                false,
+                true
+              );
+              return;
+            }
+            this.sanity = Math.max(10, this.sanity - lacerationDmg);
+            this.scaresEndured += 1;
+            this.mutantCrawlMaulCooldown = 4.5;
+            this.manualCutTear = 0.96;
+            this.audio.playUiSound('mutant_roar');
+            this.mutantState = 'fleeing_vent';
+            this.mutantAttackPhase = 'none';
+            this.mutantPath = [];
+            this.mutantRetreatTarget.copy(this.pickDarkIndoorPoint(11.0, 17.0));
+            this.mutantPatrolPhaseTimer = 4.0;
+            this.showWhisper(
+              'Lunge lacerated you! Another hit at low sanity is fatal — dodge when it crouches!'
+            );
+            return;
+          }
+
+          applyCrawlPose('lunge');
+          this.manualCutTear = Math.max(this.manualCutTear, 0.65);
+
+          if (this.mutantLungeWallCrash || this.mutantAttackTimer <= 0) {
+            this.mutantAttackPhase = 'recover';
+            this.mutantAttackTimer = this.mutantLungeWallCrash ? 1.35 : 1.08;
+            this.mutantAttackTotal = this.mutantAttackTimer;
+          }
+          return;
+        }
+
+        if (this.mutantAttackPhase === 'recover') {
+          this.mutantAttackTimer -= dt;
+          applyCrawlPose('recover');
+          if (this.mutantAttackTimer <= 0) {
+            this.mutantAttackPhase = 'none';
+            this.mutantAttackCooldown = 1.65;
+            this.mutantPath = [];
+            this.mutantPathRepathTimer = 0;
+          }
+          return;
+        }
+      }
+
+      let targetX = this.mutantPatrolTarget.x;
+      let targetZ = this.mutantPatrolTarget.z;
+      let crawlSpeed = 1.05;
+
+      if (isFleeing) {
+        targetX = this.mutantRetreatTarget.x;
+        targetZ = this.mutantRetreatTarget.z;
+        crawlSpeed = 3.2;
+        this.mutantPatrolPhaseTimer -= dt;
+        if (
+          Math.hypot(targetX - this.mutantPos.x, targetZ - this.mutantPos.z) < 1.25 ||
+          this.mutantPatrolPhaseTimer <= 0
+        ) {
+          if (this.zoneId === 'vault') {
+            this.mutantState = 'idle';
+            this.mutantGroup.visible = false;
+            return;
+          }
+          this.mutantState = 'vent_hidden';
+          this.mutantGroup.visible = false;
+          this.mutantVentCooldown = 16.0 + Math.random() * 8.0;
+          return;
+        }
+      } else {
+        // 1. Deodorant decoy clouds mislead the blind creature first
+        let decoy: (typeof this.deodorantClouds)[number] | null = null;
+        let bestDecoyDist = 22.0;
+        for (const c of this.deodorantClouds) {
+          if (this.isPointInLitRoom(c.x, c.z)) continue;
+          const d = Math.hypot(c.x - this.mutantPos.x, c.z - this.mutantPos.z);
+          if (d < bestDecoyDist) {
+            bestDecoyDist = d;
+            decoy = c;
+          }
+        }
+
+        // 2. Check recent noise impulses (sprinting, doors, lockers, gunshots)
+        let recentNoise: (typeof this.noiseImpulses)[number] | null = null;
+        for (let i = this.noiseImpulses.length - 1; i >= 0; i--) {
+          const imp = this.noiseImpulses[i];
+          if (this.isPointInLitRoom(imp.x, imp.z)) continue;
+          const d = Math.hypot(imp.x - this.mutantPos.x, imp.z - this.mutantPos.z);
+          if (d <= imp.radius) {
+            recentNoise = imp;
+            break;
+          }
+        }
+
+        const playerSafeInLightOrLocker =
+          Boolean(this.activeLocker) ||
+          this.isPointInLitRoom(this.playerPos.x, this.playerPos.z) ||
+          this.scentMaskTimer > 0;
+
+        if (decoy) {
+          this.mutantSubMode = 'investigate_deodorant';
+          this.mutantSearchLocker = null;
+          if (bestDecoyDist > 1.15) {
+            targetX = decoy.x;
+            targetZ = decoy.z;
+            crawlSpeed = 1.32;
+          } else {
+            targetX = decoy.x + Math.cos(this.elapsed * 1.4) * 1.1;
+            targetZ = decoy.z + Math.sin(this.elapsed * 1.4) * 1.1;
+            crawlSpeed = 0.72;
+          }
+          this.mutantPatrolPhaseTimer = Math.max(this.mutantPatrolPhaseTimer, 10.0);
+        } else if (this.mutantSearchLocker && this.mutantSearchTimer > 0) {
+          this.mutantSubMode = 'search_locker';
+          this.mutantSearchTimer -= dt;
+          const lk = this.mutantSearchLocker;
+          targetX = lk.outsidePos.x + Math.cos(this.elapsed * 1.2) * 0.55;
+          targetZ = lk.outsidePos.z + Math.sin(this.elapsed * 1.2) * 0.55;
+          crawlSpeed = 0.9;
+          const distLocker = Math.hypot(
+            lk.outsidePos.x - this.mutantPos.x,
+            lk.outsidePos.z - this.mutantPos.z
+          );
+          if (
+            distLocker < 2.2 &&
+            Math.floor((this.mutantSearchTimer + dt) * 0.5) !==
+              Math.floor(this.mutantSearchTimer * 0.5)
+          ) {
+            this.audio.playSpatialCue('mutant_locker_sniff', {
+              x: this.mutantPos.x,
+              y: 0.7,
+              z: this.mutantPos.z,
+            });
+            if (this.activeLocker === lk && (this.flashlightOn || this.heavyTorchOn)) {
+              this.showWhisper('Kill your lamp [F] — it hears the ballast outside the locker!');
+            }
+          }
+          if (this.mutantSearchTimer <= 0) {
+            this.mutantSearchLocker = null;
+            this.mutantSubMode = 'patrol';
+            this.mutantPatrolTarget.copy(this.pickDarkIndoorPoint(6.0, 13.0));
+          }
+        } else if (recentNoise) {
+          this.mutantSubMode = 'investigate_noise';
+          targetX = recentNoise.x;
+          targetZ = recentNoise.z;
+          crawlSpeed = 1.48;
+          this.mutantPatrolPhaseTimer = Math.max(this.mutantPatrolPhaseTimer, 14.0);
+          if (
+            this.activeLocker &&
+            Math.hypot(
+              this.activeLocker.outsidePos.x - recentNoise.x,
+              this.activeLocker.outsidePos.z - recentNoise.z
+            ) < 4.5 &&
+            Math.hypot(
+              this.activeLocker.outsidePos.x - this.mutantPos.x,
+              this.activeLocker.outsidePos.z - this.mutantPos.z
+            ) < 3.5 &&
+            !this.isPointInLitRoom(
+              this.activeLocker.outsidePos.x,
+              this.activeLocker.outsidePos.z
+            )
+          ) {
+            this.mutantSubMode = 'search_locker';
+            this.mutantSearchLocker = this.activeLocker;
+            this.mutantSearchTimer = 5.2;
+            this.audio.playSpatialCue('mutant_locker_sniff', {
+              x: this.mutantPos.x,
+              y: 0.7,
+              z: this.mutantPos.z,
+            });
+          }
+        } else if (!playerSafeInLightOrLocker) {
+          let bestCrumb: (typeof this.playerScentTrail)[number] | null = null;
+          for (let i = this.playerScentTrail.length - 1; i >= 0; i--) {
+            const cr = this.playerScentTrail[i];
+            if (cr.masked || this.isPointInLitRoom(cr.x, cr.z)) continue;
+            if (Math.hypot(cr.x - this.mutantPos.x, cr.z - this.mutantPos.z) < 20.0) {
+              bestCrumb = cr;
+              break;
+            }
+          }
+          const pitchDarkUnlit = !this.flashlightOn && !this.heavyTorchOn;
+          if (dist < (pitchDarkUnlit ? 10.5 : 6.8)) {
+            this.mutantSubMode = 'stalk_scent';
+            targetX = this.playerPos.x;
+            targetZ = this.playerPos.z;
+            crawlSpeed = 1.52;
+            this.mutantPatrolPhaseTimer = 18.0;
+          } else if (bestCrumb) {
+            this.mutantSubMode = 'stalk_scent';
+            targetX = bestCrumb.x;
+            targetZ = bestCrumb.z;
+            crawlSpeed = 1.38;
+            this.mutantPatrolPhaseTimer = 16.0;
+          } else {
+            this.mutantSubMode = 'patrol';
+            this.mutantPatrolPhaseTimer -= dt;
+          }
+        } else {
+          this.mutantSubMode = 'patrol';
+          this.mutantPatrolPhaseTimer -= dt;
+        }
+
+        if (
+          Math.hypot(targetX - this.mutantPos.x, targetZ - this.mutantPos.z) < 1.15 &&
+          !decoy &&
+          !this.mutantSearchLocker
+        ) {
+          this.mutantPatrolTarget.copy(this.pickDarkIndoorPoint(4.5, 13.0));
+        }
+
+        if (this.mutantPatrolPhaseTimer <= 0) {
+          this.mutantState = 'vent_hidden';
+          this.mutantGroup.visible = false;
+          this.mutantVentCooldown = 14.0 + Math.random() * 8.0;
+          return;
+        }
+      }
+
+      const allowLit = isFleeing && inLitRoomNow;
+      const stepRes = this.stepMutantWithPath(
+        targetX,
+        targetZ,
+        crawlSpeed,
+        dt,
+        allowLit,
+        isFleeing || this.mutantSubMode === 'stalk_scent' ? 0.35 : 0.75
+      );
+      if (stepRes.stuck && !isFleeing && this.mutantSubMode === 'patrol') {
+        this.mutantPatrolTarget.copy(this.pickDarkIndoorPoint(4.5, 13.0));
+      }
+
+      applyCrawlPose(isFleeing ? 'flee' : 'crawl', Math.max(0.8, crawlSpeed / 1.25));
+
       this.mutantStepTimer -= dt;
-      if (this.mutantStepTimer <= 0 && dist < 24) {
-        this.mutantStepTimer = waitingTurn ? 0.42 : isSewer ? 0.36 : 0.34;
-        this.audio.playFootstep(
-          isSewer ? 'water' : 'concrete',
-          { x: this.mutantPos.x, y: 0.2, z: this.mutantPos.z },
-          isSewer ? 0.45 : 0.38
+      if (this.mutantStepTimer <= 0 && dist < 22) {
+        this.mutantStepTimer = isFleeing
+          ? 0.25
+          : THREE.MathUtils.lerp(0.66, 0.34, closeness);
+        this.audio.playSpatialCue(
+          'mutant_crawl_scrape',
+          { x: this.mutantPos.x, y: 0.25, z: this.mutantPos.z },
+          0.45 + closeness * 0.9
         );
       }
 
-      if (dist < 5.5) {
-        this.manualCutTear = Math.max(this.manualCutTear, (5.5 - dist) / 6.2);
+      if (!isFleeing && dist < 6.0) {
+        this.manualCutTear = Math.max(this.manualCutTear, (6.0 - dist) / 7.8);
       }
 
-      const catchRadius = isSewer ? 1.4 : 1.2;
-      if (!waitingTurn && dist < catchRadius) {
-        if (isSewer && !hasRequiredTapes) {
-          this.triggerEnding('bad_death');
-        } else if (!this.directorsPass) {
-          this.triggerDeath(
-            isSewer
-              ? 'The giant mutant caught you inside the flooded storm sewer before you reached the exit ladder.'
-              : 'The enraged mutant caught you inside the CCTV Security Room.',
-            false
+      // Trigger telegraphed crouch windup when within lunge distance with clear line of sight
+      if (
+        !isFleeing &&
+        !this.activeLocker &&
+        this.scentMaskTimer <= 0 &&
+        this.mutantSubMode !== 'investigate_deodorant' &&
+        !this.isPointInLitRoom(this.playerPos.x, this.playerPos.z) &&
+        this.mutantCrawlMaulCooldown <= 0 &&
+        this.mutantAttackCooldown <= 0 &&
+        dist <= 2.95 &&
+        !this.hasWallOcclusion(this.mutantPos.x, this.mutantPos.z)
+      ) {
+        this.beginMutantWindup(false);
+      }
+      return;
+    }
+
+    // Two-Stage Climax Boss Crawl (CCTV Room: vault_boss | Flooded Storm Sewer: sewer_boss)
+    if (this.mutantState === 'vault_boss' || this.mutantState === 'sewer_boss') {
+      const isSewer = this.mutantState === 'sewer_boss';
+      const waitingTurn = !isSewer && this.vaultBreachWaitingTurn;
+      const stunned = this.mutantStunTimer > 0;
+
+      if (waitingTurn) {
+        const swayX = Math.sin(this.elapsed * 3.8) * 0.35;
+        if (!this.mutantNavGrid.hasOverlap(swayX, 9.8)) {
+          this.mutantPos.x = swayX;
+        }
+        this.mutantHeadingYaw = this.dampAngle(
+          this.mutantHeadingYaw,
+          Math.atan2(dx, dz),
+          12.0,
+          dt
+        );
+        applyCrawlPose('crawl', 0.85);
+        this.mutantStepTimer -= dt;
+        if (this.mutantStepTimer <= 0 && dist < 24) {
+          this.mutantStepTimer = 0.42;
+          this.audio.playSpatialCue(
+            'mutant_crawl_scrape',
+            { x: this.mutantPos.x, y: 0.25, z: this.mutantPos.z },
+            0.95
           );
         }
+        return;
       }
-    } else if (this.mutantState === 'disoriented') {
-      // Disoriented, non-lethal state: clutches skull and staggers harmlessly until player reaches the sewer tunnel
-      if (dist < 3.4 && dist > 0.1) {
-        this.mutantPos.x -= (dx / dist) * 1.1 * dt;
-        this.mutantPos.z -= (dz / dist) * 1.1 * dt;
-      } else {
-        this.mutantPos.x += Math.sin(this.elapsed * 1.4) * 0.45 * dt;
-        this.mutantPos.z += Math.cos(this.elapsed * 1.1) * 0.45 * dt;
-      }
-      this.mutantGroup.position.set(
-        this.mutantPos.x,
-        Math.abs(Math.sin(this.elapsed * 6.4)) * 0.04,
-        this.mutantPos.z
-      );
-      this.mutantGroup.rotation.y += Math.sin(this.elapsed * 3.2) * 1.8 * dt;
 
-      if (pelvisGroup) pelvisGroup.rotation.z = Math.sin(this.elapsed * 6.4) * 0.12;
-      if (leftLeg) leftLeg.rotation.x = Math.sin(this.elapsed * 6.4) * 0.28;
-      if (rightLeg) rightLeg.rotation.x = -Math.sin(this.elapsed * 6.4) * 0.28;
-      if (torsoGroup) torsoGroup.rotation.x = 0.28 + Math.sin(this.elapsed * 9) * 0.14;
-      if (headGroup) headGroup.rotation.z = Math.sin(this.elapsed * 19) * 0.38;
-      if (leftArm) {
-        leftArm.rotation.x = -1.95 + Math.sin(this.elapsed * 14) * 0.24;
-        leftArm.rotation.z = -0.35;
+      if (stunned) {
+        this.mutantHeadingYaw = this.dampAngle(
+          this.mutantHeadingYaw,
+          Math.atan2(dx, dz),
+          8.0,
+          dt
+        );
+        applyCrawlPose('stunned');
+        return;
       }
-      if (rightArm) {
-        rightArm.rotation.x = -1.95 - Math.sin(this.elapsed * 14) * 0.24;
-        rightArm.rotation.z = 0.35;
+
+      // Active boss windup / lunge / recovery combat states
+      if (this.mutantAttackPhase === 'windup') {
+        this.mutantAttackTimer -= dt;
+        if (this.mutantAttackTimer > this.mutantAttackTotal * 0.45) {
+          const tx = this.playerPos.x - this.mutantPos.x;
+          const tz = this.playerPos.z - this.mutantPos.z;
+          const tlen = Math.hypot(tx, tz) || 1;
+          this.mutantLungeDirX = tx / tlen;
+          this.mutantLungeDirZ = tz / tlen;
+          this.mutantHeadingYaw = this.dampAngle(
+            this.mutantHeadingYaw,
+            Math.atan2(this.mutantLungeDirX, this.mutantLungeDirZ),
+            14.0,
+            dt
+          );
+        }
+        applyCrawlPose('windup');
+        this.manualCutTear = Math.max(this.manualCutTear, 0.65);
+        if (this.mutantAttackTimer <= 0) {
+          this.mutantAttackPhase = 'lunge';
+          this.mutantAttackTimer = 0.38;
+          this.mutantAttackTotal = 0.38;
+          this.mutantLungeHitApplied = false;
+          this.mutantLungeWallCrash = false;
+          this.audio.playSpatialCue(
+            'mutant_crawl_scrape',
+            { x: this.mutantPos.x, y: 0.3, z: this.mutantPos.z },
+            1.45
+          );
+        }
+        return;
+      }
+
+      if (this.mutantAttackPhase === 'lunge') {
+        this.mutantAttackTimer -= dt;
+        const bossLungeSpeed = isSewer ? 8.2 : 7.8;
+        const clearStep = this.moveMutantWithCollision(
+          this.mutantLungeDirX,
+          this.mutantLungeDirZ,
+          bossLungeSpeed * dt,
+          true
+        );
+        if (!clearStep) {
+          this.mutantLungeWallCrash = true;
+          this.audio.playSpatialCue(
+            'mutant_crawl_scrape',
+            { x: this.mutantPos.x, y: 0.3, z: this.mutantPos.z },
+            1.35
+          );
+        }
+
+        const hitDist = Math.hypot(
+          this.playerPos.x - this.mutantPos.x,
+          this.playerPos.z - this.mutantPos.z
+        );
+        if (!this.mutantLungeHitApplied && hitDist <= (isSewer ? 0.96 : 0.92)) {
+          this.mutantLungeHitApplied = true;
+          if (!this.directorsPass) {
+            this.triggerDeath(
+              isSewer
+                ? 'Wounded Subject #408 tore through you with a sewer lunge before your .38 finished it.'
+                : 'Subject #408 lunged across the CCTV Screening Room and overwhelmed you.',
+              false,
+              true
+            );
+            return;
+          }
+        }
+
+        applyCrawlPose('lunge');
+        this.manualCutTear = Math.max(this.manualCutTear, 0.78);
+        if (this.mutantLungeWallCrash || this.mutantAttackTimer <= 0) {
+          this.mutantAttackPhase = 'recover';
+          this.mutantAttackTimer = this.mutantLungeWallCrash ? 1.3 : 1.02;
+          this.mutantAttackTotal = this.mutantAttackTimer;
+        }
+        return;
+      }
+
+      if (this.mutantAttackPhase === 'recover') {
+        this.mutantAttackTimer -= dt;
+        applyCrawlPose('recover');
+        if (this.mutantAttackTimer <= 0) {
+          this.mutantAttackPhase = 'none';
+          this.mutantAttackCooldown = 1.35;
+          this.mutantPath = [];
+          this.mutantPathRepathTimer = 0;
+        }
+        return;
+      }
+
+      // Normal A* pursuit around CCTV console / desks / sewer walls
+      const bossSpeed = isSewer ? 2.05 : 1.92;
+      this.stepMutantWithPath(this.playerPos.x, this.playerPos.z, bossSpeed, dt, true, 0.3);
+      applyCrawlPose('crawl', 1.45);
+
+      this.mutantStepTimer -= dt;
+      if (this.mutantStepTimer <= 0 && dist < 24) {
+        this.mutantStepTimer = THREE.MathUtils.lerp(0.52, 0.28, closeness);
+        this.audio.playSpatialCue(
+          'mutant_crawl_scrape',
+          { x: this.mutantPos.x, y: 0.25, z: this.mutantPos.z },
+          0.6 + closeness * 0.95
+        );
+      }
+
+      if (dist < 6.0) {
+        this.manualCutTear = Math.max(this.manualCutTear, (6.0 - dist) / 6.5);
+      }
+
+      // Enter telegraphed boss windup within 3.25m with unobstructed line of sight
+      if (
+        this.mutantAttackCooldown <= 0 &&
+        dist <= 3.25 &&
+        !this.hasWallOcclusion(this.mutantPos.x, this.mutantPos.z)
+      ) {
+        this.beginMutantWindup(true);
       }
     }
   }
@@ -3726,7 +6687,10 @@ export class GameEngine {
       graveyard: 'Blacklake Memorial Graveyard & Crypt',
       reception: 'Main Reception & Isolation Ward',
       cells: 'Patient Detention Block ("The Cells")',
+      backyard: 'Overgrown Sanatorium Backyard',
       infirmary: 'St. Jude Large Infirmary Ward',
+      second_floor: 'Second Floor: Offices, Wards & Lab',
+      attic: 'Concealed Rafters & Clock Loft Attic',
       hydrotherapy: 'Hydrotherapy & Observation Wing',
       basement: 'Flooded Sub-Basement & Boilers',
       vault: 'CCTV Security & Screening Room',
@@ -3742,15 +6706,14 @@ export class GameEngine {
       },
       {
         stepLabel: 'GUIDE 2 / 3',
-        title: 'Lamp vs. IR Battery',
+        title: 'Lamp, Torch & IR Battery',
         detail:
-          'F toggles Halogen Lamp (slow battery drain, calms panic). N toggles IR Night Vision (fast drain — save for UV clues). R reloads a spare cell.',
+          'F toggles Halogen Lamp (Q toggles Heavy Torch once found). N toggles IR Night Vision (fast drain — save for UV clues). R reloads a spare cell.',
       },
       {
         stepLabel: 'GUIDE 3 / 3',
-        title: 'Tapes, Notes & Hiding',
-        detail:
-          'Press T / Tab for VHS Tape Deck, J for Crew Notes & Maps, and hide inside Steel Lockers (lamp OFF) when static rises. Find 8 of 10 tapes.',
+        title: 'Tapes, .38, Deodorant & Lockers',
+        detail: `T / Tab opens VHS Tape Deck, J opens Case Notes. Press C to spray deodorant (masks scent), G to fire .38 rounds (X reloads), or hide in Steel Lockers. Find ${REQUIRED_TAPES_FOR_GOOD_ENDING} of ${TAPES.length} tapes.`,
       },
     ];
     const onboardingTip =
@@ -3770,6 +6733,14 @@ export class GameEngine {
         ? THREE.MathUtils.lerp(this.batteryReloadStartPct, 100, reloadProgress)
         : this.battery;
 
+    const highAlert =
+      this.vaultStage === 'jammed' ||
+      this.vaultStage === 'recording' ||
+      this.vaultStage === 'boss_waiting_turn' ||
+      this.vaultStage === 'boss_fight' ||
+      this.mutantState === 'sewer_boss' ||
+      this.tape05IncidentPhase !== 'none';
+
     this.callbacks.onHudUpdate({
       isPlaying: this.isPlaying,
       isPaused: this.isPaused,
@@ -3780,9 +6751,14 @@ export class GameEngine {
       sanity: Math.round(this.directorsPass ? 100 : this.sanity),
       spareCells: this.spareCells,
       flashlightOn: this.flashlightOn,
+      hasHeavyTorch: this.directorsPass || this.inventoryItems.has('item_heavy_torch'),
+      heavyTorchOn: this.heavyTorchOn,
+      hasCrucifix: this.inventoryItems.has('item_crucifix'),
+      hasCrowbar: this.inventoryItems.has('item_crowbar'),
       nightVisionOn: this.nightVisionOn,
       isHiding: Boolean(this.activeLocker),
       directorsPass: this.directorsPass,
+      rawVisuals: this.isRawVisualsActive(),
       zoomLevel: Number(this.zoomLevel.toFixed(1)),
       stamina: Math.round(this.stamina),
       elapsedTapeSeconds: Math.floor(this.elapsedTapeSeconds),
@@ -3790,18 +6766,12 @@ export class GameEngine {
       targetSubPrompt: this.hoveredInteractable?.subLabel ?? null,
       objectiveWhisper: this.getObjectiveWhisper(),
       whisperText: this.activeWhisper ?? directorWhisper,
-      tension:
-        this.soundOverloadActive ||
-        this.vaultBreachWaitingTurn ||
-        this.zoneId === 'sewer' ||
-        this.tape05IncidentPhase !== 'none'
-          ? Math.max(0.85, tension)
-          : tension,
+      tension: highAlert ? Math.max(0.85, tension) : tension,
       escapeActive: this.escapeActive,
       escapeTimer: Math.max(0, Math.ceil(this.escapeTimer)),
       cctvActivated: this.cctvActivated,
-      soundOverloadActive: this.soundOverloadActive,
-      soundOverloadTimer: Number(this.soundOverloadTimer.toFixed(1)),
+      soundOverloadActive: false,
+      soundOverloadTimer: 0,
       soundOverloadDone: this.soundOverloadDone,
       vaultBreachAwaitingTurn: this.vaultBreachWaitingTurn,
       mutantState: this.mutantState,
@@ -3810,16 +6780,33 @@ export class GameEngine {
       collectedTapesCount: this.collectedTapes.size,
       collectedNotesCount: this.collectedNotes.size,
       scaresEndured: this.scaresEndured,
-      cutBanner: this.cutBanner,
+      cutBanner: this.isRawVisualsActive() ? null : this.cutBanner,
       prologueActive: this.prologueActive,
       prologueCaption: this.prologueCaption,
       chapterCard: this.chapterCard,
-      blackoutBanner: this.blackoutBanner,
+      blackoutBanner: this.isRawVisualsActive() ? null : this.blackoutBanner,
       onboardingTip,
       isReloadingBattery: this.batteryReloading,
       batteryReloadProgress: reloadProgress,
       difficulty: normalizeDifficulty(this.settings.difficulty),
       irUnlocked: this.isIrUnlocked(),
+      revolverAmmo: this.revolverAmmo,
+      revolverMax: this.revolverMax,
+      revolverReserve: this.revolverReserve,
+      isReloadingRevolver: this.revolverReloading,
+      mutantStunned: this.mutantStunTimer > 0,
+      deodorantSprays: this.directorsPass ? 99 : this.deodorantSprays,
+      scentMaskTimer: Number(this.scentMaskTimer.toFixed(1)),
+      mutantHuntUnlocked: this.mutantHuntUnlocked,
+      vaultStage: this.vaultStage,
+      screenDubProgress: Number(this.screenDubProgress.toFixed(3)),
+      screenAimLocked: this.screenAimLocked,
+      vaultBossHp: this.vaultBossHp,
+      vaultBossMaxHp: this.vaultBossMaxHp,
+      sewerBossHp: this.sewerBossHp,
+      sewerBossMaxHp: this.sewerBossMaxHp,
+      mutantDead: this.mutantDead,
+      sewerMapCollected: this.collectedNotes.has('note_10'),
     });
   }
 
@@ -3852,7 +6839,12 @@ export class GameEngine {
       if (this.disposed) return;
       const dt = Math.min(this.clock.getDelta(), 0.08);
       this.updateFrame(dt);
-      this.vhsPipeline.render(this.renderer, this.scene, this.camera);
+      if (this.isRawVisualsActive()) {
+        this.renderer.setRenderTarget(null);
+        this.renderer.render(this.scene, this.camera);
+      } else {
+        this.vhsPipeline.render(this.renderer, this.scene, this.camera);
+      }
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
       } else {
@@ -4042,9 +7034,12 @@ export class GameEngine {
     const t = Math.max(0, Math.min(tape.durationSeconds, timeSec));
     const prog = t / Math.max(1, tape.durationSeconds);
 
-    // Deterministic flicker & water animation inside tape preview
+    // Deterministic flicker, wind & water animation inside tape preview
     if (pZone.waterUniforms) {
       pZone.waterUniforms.uTime.value = t;
+    }
+    if (pZone.windUniforms) {
+      pZone.windUniforms.uTime.value = t;
     }
     for (const fl of pZone.flickerLights) {
       if (!fl.active) {
@@ -4077,6 +7072,8 @@ export class GameEngine {
     pEntity.visible = false;
     pMutant.visible = false;
     pPartner.visible = false;
+    pPartner.rotation.set(0, 0, 0);
+    pPartner.position.set(0, 0, 0);
 
     const posePreviewMutant = (x: number, z: number, lookXPos: number, lookZPos: number, stridePhase: number) => {
       pMutant.visible = true;
@@ -4135,7 +7132,7 @@ export class GameEngine {
     let glitchIntensity = 0;
 
     if (tapeId === 'tape_01') {
-      // Crew partner walking ahead down the foggy Blacklake pier toward the iron gate keypad (1024), then whip-pan back toward dark rippling water
+      // Mark Frost & Jane Aurelia scouting the foggy Blacklake pier toward the iron gate keypad (1024), then whip-pan back toward dark rippling water
       const sway = Math.sin(t * 5.2) * 0.03;
       if (t < 7.5) {
         const u = t / 7.5;
@@ -4316,63 +7313,106 @@ export class GameEngine {
         overlayCaption = 'BREAKERS: I UP · II DN · III UP';
       }
     } else if (tapeId === 'tape_05') {
-      // Flooded sub-basement north aisle past Boiler Valve B -> East Sump Valve C -> wet concrete drop (stays clear of boiler walls)
+      // Charles Baron & Luke Thomas in Sector B flooded sub-basement: Valve B -> Valve C -> Mutant emerging straight in front of Charles & Luke before camera drops & cuts out
       if (pZone.boilerValves) {
         const vB = pZone.boilerValves.find((v) => v.id === 'valve_b');
         const vC = pZone.boilerValves.find((v) => v.id === 'valve_c');
-        if (vB) vB.mesh.rotation.x = Math.min(1, Math.max(0, (t - 1.8) / 2.2)) * Math.PI * 1.5;
-        if (vC) vC.mesh.rotation.x = Math.min(1, Math.max(0, (t - 8.2) / 2.2)) * Math.PI * 1.5;
+        if (vB) vB.mesh.rotation.x = Math.min(1, Math.max(0, (t - 1.5) / 2.0)) * Math.PI * 1.5;
+        if (vC) vC.mesh.rotation.x = Math.min(1, Math.max(0, (t - 7.5) / 2.0)) * Math.PI * 1.5;
       }
-      if (t < 6.5) {
-        const u = t / 6.5;
-        camX = -4.2 + u * 5.2;
-        camY = 1.48 + Math.sin(t * 5.4) * 0.03;
-        camZ = -11.4 - u * 0.8;
+      if (t < 6.0) {
+        const u = t / 6.0;
+        pPartner.visible = true;
+        pPartner.position.set(-1.5 + u * 2.2, 0, -11.4);
+        pPartner.lookAt(1.5, 0, -12.0);
+        camX = -4.2 + u * 4.5;
+        camY = 1.5 + Math.sin(t * 5.4) * 0.03;
+        camZ = -11.4 - u * 0.6;
         lookX = 0.9;
         lookY = 1.25;
         lookZ = -12.2;
-        overlayCaption = 'VALVE B (NORTH) FIRST';
-      } else if (t < 13.2) {
-        const u = (t - 6.5) / 6.7;
-        camX = 1.0 + u * 8.4;
-        camY = 1.45 + Math.sin(t * 5.8) * 0.035;
-        camZ = -12.2 + u * 2.2;
-        lookX = 12.2;
+        overlayCaption = 'VALVE B (NORTH) FIRST · CHARLES & LUKE';
+      } else if (t < 11.8) {
+        const u = (t - 6.0) / 5.8;
+        pPartner.visible = true;
+        pPartner.position.set(1.2 + u * 8.1, 0, -11.9 + u * 2.0);
+        pPartner.lookAt(10.5, 0, -4.0);
+        camX = 0.3 + u * 9.0;
+        camY = 1.48 + Math.sin(t * 6.0) * 0.035;
+        camZ = -12.0 + u * 2.0;
+        lookX = 9.8;
         lookY = 1.25;
-        lookZ = -9.0;
+        lookZ = -5.5;
         overlayCaption = 'VALVE C (EAST) -> VALVE A (SOUTH)';
-        if (t >= 9.0) {
-          posePreviewMutant(10.6, -2.5 - (t - 9.0) * 1.05, camX, camZ, t);
+        if (t >= 8.2) {
+          posePreviewMutant(9.5, -1.8 - (t - 8.2) * 1.55, camX, camZ, t);
+          glitchIntensity = 0.55;
         }
       } else {
-        const drop = Math.min(1, (t - 13.2) / 1.5);
-        camX = 9.4;
-        camY = 1.45 - drop * 1.15;
+        const drop = Math.min(1, (t - 11.8) / 1.4);
+        camX = 9.3;
+        camY = 1.48 - drop * 1.18;
         camZ = -10.0;
         lookX = 9.4;
-        lookY = 1.05;
-        lookZ = -2.0;
-        roll = drop * 0.68;
-        posePreviewMutant(9.4, -6.2 + drop * 1.2, camX, camZ, t);
-        glitchIntensity = 0.8;
-        tear = 0.44 + drop * 0.45;
+        lookY = 1.15 - drop * 0.45;
+        lookZ = -3.8;
+        roll = drop * 0.78;
+        posePreviewMutant(9.4, -7.2 + drop * 1.35, camX, camZ, t);
+        glitchIntensity = 0.88;
+        flash = drop > 0.35 && drop < 0.75 ? 0.25 : 0;
+        tear = 0.48 + drop * 0.48;
       }
     } else if (tapeId === 'tape_06') {
-      // Dropped camcorder sideways on flooded east sub-basement floor as towering mutant stalks past steel locker
-      camX = 9.4;
-      camY = 0.34;
-      camZ = 8.2;
-      roll = 0.84;
-      lookX = 9.4;
-      lookY = 1.18;
-      lookZ = -2.5;
-      if (t >= 4.5) {
-        const stalkZ = -2.5 + Math.min(8.2, (t - 4.5) * 0.78);
-        posePreviewMutant(9.4, stalkZ, camX, camZ, t);
+      // Jane Aurelia races into East Sub-Basement to warn Mark Frost, sees the giant mutant hunched over fallen Mark, then mutant locks eyes with Jane & charges the lens
+      const u = Math.min(1, prog);
+      pPartner.visible = true;
+      pPartner.position.set(9.2, 0.18, 0.8);
+      pPartner.rotation.set(Math.PI / 2, 0.4, 0.25);
+
+      if (t < 8.5) {
+        const approachU = t / 8.5;
+        camX = 9.4 + Math.sin(t * 8.0) * 0.06;
+        camY = 1.58 + Math.sin(t * 9.5) * 0.04;
+        camZ = 10.2 - approachU * 4.0;
+        lookX = 9.3;
+        lookY = 0.95;
+        lookZ = 0.8;
+        posePreviewMutant(9.4, 0.1, 9.2, 0.8, t);
+        if (pMutant.userData.torsoGroup) {
+          (pMutant.userData.torsoGroup as THREE.Group).rotation.x = 1.08 + Math.sin(t * 8) * 0.12;
+        }
+        glitchIntensity = 0.32;
+        tear = 0.16;
+        overlayCaption = 'JANE // FOUND MARK FROST';
+      } else if (t < 11.2) {
+        // Mutant locks eyes directly onto Jane's camcorder
+        camX = 9.4;
+        camY = 1.56 + Math.sin(t * 11) * 0.025;
+        camZ = 6.2;
+        lookX = 9.4;
+        lookY = 1.68;
+        lookZ = 0.2;
+        fov = 60 - ((t - 8.5) / 2.7) * 16;
+        posePreviewMutant(9.4, 0.2, camX, camZ, t);
+        glitchIntensity = 0.62;
+        tear = 0.32;
+        overlayCaption = 'LOCKED EYES — RUN!';
+      } else {
+        // Mutant charges straight into the lens until signal cuts
+        const cu = Math.min(1, (t - 11.2) / 4.2);
+        camX = 9.4 + Math.sin(t * 18) * 0.05;
+        camY = 1.52 + Math.sin(t * 14) * 0.045;
+        camZ = 6.2 + cu * 1.4;
+        lookX = 9.4;
+        lookY = 1.55;
+        lookZ = 0.2 + cu * 5.2;
+        roll = Math.sin(t * 12) * 0.08 + cu * 0.35;
+        posePreviewMutant(9.4, 0.2 + cu * 5.6, camX, camZ, t * 1.45);
+        glitchIntensity = 0.88;
+        flash = Math.sin(t * 32) > 0.65 ? 0.3 : 0;
+        tear = 0.45 + cu * 0.5;
+        overlayCaption = 'SIGNAL LOST // JANE AURELIA';
       }
-      glitchIntensity = t > 7.5 ? 0.68 : 0.22;
-      tear = t > 14 ? 0.55 : 0.14;
-      overlayCaption = 'KILL LAMP INSIDE LOCKERS';
     } else if (tapeId === 'tape_08') {
       // IR sweep across 3 cipher headstones (06 · 2 · 9) -> swinging crypt gate -> stone reliquary lid sliding open -> mutant beside altar
       nvMode = 1;
@@ -4469,7 +7509,7 @@ export class GameEngine {
       }
       if (t >= 11.5) {
         glitchIntensity = 0.55;
-        overlayCaption = 'CELL P-04: CHECK UNDER BUNK';
+        overlayCaption = 'CELL P-04: LUKE ARCHIVE UNDER BUNK';
       }
       if (t >= 15.5) tear = 0.52;
     } else if (tapeId === 'tape_10') {
@@ -4490,7 +7530,7 @@ export class GameEngine {
         lookX = 7.5;
         lookY = 1.55;
         lookZ = -12.6;
-        overlayCaption = 'IR SCAN // CELL P-03';
+        overlayCaption = 'CHARLES & LUKE // CELL P-03';
       } else {
         const u = Math.min(1, (t - 8.5) / 11.5);
         camX = 7.7 - u * 0.8;
@@ -4506,7 +7546,71 @@ export class GameEngine {
         }
         glitchIntensity = t > 14.0 ? 0.72 : 0.25;
         tear = t > 17.5 ? 0.55 : 0.14;
-        overlayCaption = 'CELL P-03: SEARCH CRATES · 8 OF 10 TAPES';
+        overlayCaption = `CELL P-03: SEARCH CRATES · 8 OF ${TAPES.length} TAPES`;
+      }
+    } else if (tapeId === 'tape_11') {
+      // Mark & Jane sweeping Second Floor Spine Corridor -> Dr. Mercer's Office -> tilted book beside sliding east bookcase
+      const dirDoor = pZone.swingingDoors.find((d) => d.id === 'swing_f2_director');
+      if (dirDoor) dirDoor.pivot.rotation.y = dirDoor.baseRotY + 1.48;
+      if (pZone.secretLabBookshelf) {
+        const slideU = Math.min(1, Math.max(0, (t - 9.5) / 3.2));
+        pZone.secretLabBookshelf.position.z = -13.0 + slideU * 2.4;
+      }
+      if (t < 6.5) {
+        const u = t / 6.5;
+        pPartner.visible = true;
+        pPartner.position.set(1.0 + u * 3.8, 0, 0.2 - Math.max(0, u - 0.55) * 3.6);
+        pPartner.lookAt(5.0, 0, -5.0);
+        camX = -1.2 + u * 5.8;
+        camY = 1.62 + Math.sin(t * 4.8) * 0.024;
+        camZ = 0.2;
+        lookX = 4.9;
+        lookY = 1.45;
+        lookZ = -4.0;
+        overlayCaption = 'SECOND FLOOR // DIRECTOR SUITE';
+      } else {
+        const u = Math.min(1, (t - 6.5) / 11.5);
+        camX = 4.6 + u * 2.2;
+        camY = 1.58 + Math.sin(t * 4.2) * 0.02;
+        camZ = -1.5 - u * 11.2;
+        lookX = 9.55;
+        lookY = 1.38;
+        lookZ = -14.1;
+        fov = 60 - Math.min(1, u * 1.3) * 16;
+        overlayCaption = 'MERCER BOOKCASE // PULL TILTED LEDGER';
+        if (t > 14.5) {
+          posePreviewMutant(3.2, -5.5, camX, camZ, t);
+          glitchIntensity = 0.7;
+          tear = 0.48;
+        }
+      }
+    } else if (tapeId === 'tape_12') {
+      // 1981 Ceiling security camera inside Hidden Secret Laboratory capturing Subject #408 injection chair mutation
+      nvMode = 1;
+      for (const m of pZone.nvMarks) m.visible = true;
+      spotIntensity = 5.4;
+      fillIntensity = 1.25;
+      camX = 11.6;
+      camY = 2.65;
+      camZ = -5.2;
+      lookX = 15.0;
+      lookY = 1.1;
+      lookZ = -10.5;
+      fov = 56 - Math.sin(prog * Math.PI) * 10;
+      if (t < 11.0) {
+        pPartner.visible = true;
+        pPartner.position.set(16.1, 0, -10.2);
+        pPartner.lookAt(15.0, 0, -10.5);
+        posePreviewMutant(15.0, -10.5, 11.6, -5.2, t * 0.35);
+        overlayCaption = 'OCT 19 1981 // COMPOUND 408: 400CC';
+        glitchIntensity = t > 7.5 ? 0.55 : 0.15;
+      } else {
+        const burstU = Math.min(1, (t - 11.0) / 8.5);
+        posePreviewMutant(15.0 - burstU * 2.6, -10.5 + burstU * 3.8, camX, camZ, t * 1.4);
+        glitchIntensity = 0.88;
+        flash = Math.sin(t * 26) > 0.72 ? 0.32 : 0;
+        tear = 0.45 + burstU * 0.42;
+        overlayCaption = 'SPECIMEN BREAKOUT // SEAL BOOKCASE!';
       }
     }
 
@@ -4624,8 +7728,10 @@ export class GameEngine {
       this.surgeryVideo.update(
         this.cctvActivated,
         this.surgeryPlaybackTimer,
-        this.soundOverloadActive || this.vaultBreachWaitingTurn,
-        this.soundOverloadDone
+        this.vaultStage === 'jammed' || this.vaultStage === 'recording',
+        this.vaultStage === 'boss_waiting_turn' ||
+          this.vaultStage === 'boss_fight' ||
+          this.vaultStage === 'cleared'
       );
     }
     this.vhsPipeline.uniforms.uTime.value = uTime;
@@ -4661,6 +7767,14 @@ export class GameEngine {
 
     this.exitPointerLock();
     this.disposeTapeFlashback();
+    this.camera.remove(this.revolverGroup);
+    this.scene.remove(this.camera);
+    for (const d of this.revolverDisposables) {
+      d.dispose();
+    }
+    this.clearScentAndDeodorantVisuals();
+    this.deodorantDecalGeo.dispose();
+    this.deodorantPuffGeo.dispose();
     this.surgeryVideo.dispose();
     this.currentZone?.dispose();
     this.outdoorEnvironment.dispose();

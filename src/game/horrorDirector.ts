@@ -18,6 +18,7 @@ export interface DirectorFrameOutput {
   sanityDelta: number;
   sanityWarp: number;
   blackoutTriggered: boolean;
+  crucifixWarded: boolean;
 }
 
 const _toEntity = new THREE.Vector3();
@@ -45,6 +46,8 @@ export class HorrorDirector {
   private heartbeatTimer = 1.8;
   private scareLookPending = false;
   private hidingPassTimer = 0;
+  private crucifixWardCooldown = 0;
+  private hallucinationCueTimer = 2.8;
 
   public resetForZone(zoneId: ZoneId, playerPos: THREE.Vector3): void {
     this.sightingActive = false;
@@ -53,11 +56,14 @@ export class HorrorDirector {
     this.lightsDropoutTimer = 0;
     this.doorSlamCooldown = 10.0;
     this.phantomStepsRemaining = 0;
+    this.hallucinationCueTimer = 2.8;
     this.nextAmbientCueTimer = 5 + Math.random() * 5;
     if (zoneId === 'basement') {
       this.stalkerRoamPos.set(10, 0, -10);
     } else if (zoneId === 'cells') {
       this.stalkerRoamPos.set(10, 0, 8);
+    } else if (zoneId === 'backyard') {
+      this.stalkerRoamPos.set(12, 0, -12);
     } else if (zoneId === 'vault') {
       this.stalkerRoamPos.set(playerPos.x, 0, playerPos.z + 10);
     }
@@ -112,6 +118,22 @@ export class HorrorDirector {
     this.lampDisperseAccum = 0;
   }
 
+  public stunStalker(entity: THREE.Group, cooldownSec = 18): boolean {
+    const active = entity.visible || this.sightingActive || this.jumpscareTimer > 0;
+    if (!active) return false;
+    entity.visible = false;
+    this.sightingActive = false;
+    this.sightingTimer = 0;
+    this.jumpscareTimer = 0;
+    this.blackoutTimer = 0;
+    this.lampDisperseAccum = 0;
+    this.nextScareWindowTimer = Math.max(this.nextScareWindowTimer, cooldownSec);
+    this.tension = Math.max(0.15, this.tension - 0.35);
+    this.whisperText = 'Your .38 round drove the silhouette back into the dark!';
+    this.whisperTimer = 3.0;
+    return true;
+  }
+
   public update(
     dt: number,
     elapsed: number,
@@ -131,7 +153,10 @@ export class HorrorDirector {
     directorsPass = false,
     suppressStalkerAndScares = false,
     graveyardSafeFinale = false,
-    sanityDropMult = 1.0
+    sanityDropMult = 1.0,
+    inLitRoom = false,
+    heavyTorchOn = false,
+    hasCrucifix = false
   ): DirectorFrameOutput {
     let trackingTear = 0.04;
     let flash = 0;
@@ -142,12 +167,16 @@ export class HorrorDirector {
     let scareTriggered = false;
     let doorSlamTriggered = false;
     let sanityDelta = 0;
+    let crucifixWarded = false;
 
     if (this.lightsDropoutTimer > 0) {
       this.lightsDropoutTimer = Math.max(0, this.lightsDropoutTimer - dt);
     }
     if (this.doorSlamCooldown > 0) {
       this.doorSlamCooldown = Math.max(0, this.doorSlamCooldown - dt);
+    }
+    if (this.crucifixWardCooldown > 0) {
+      this.crucifixWardCooldown = Math.max(0, this.crucifixWardCooldown - dt);
     }
 
     // When Director's Pass is active, disable all hallucinations, jumpscares, and sanity collapse
@@ -158,7 +187,14 @@ export class HorrorDirector {
       this.lightsDropoutTimer = 0;
       this.phantomStepsRemaining = 0;
       entity.visible = false;
-      this.tension = THREE.MathUtils.damp(this.tension, zone.zoneId === 'gatehouse' || zone.zoneId === 'graveyard' ? 0.14 : 0.22, 0.5, dt);
+      this.tension = THREE.MathUtils.damp(
+        this.tension,
+        zone.zoneId === 'gatehouse' || zone.zoneId === 'graveyard' || zone.zoneId === 'backyard'
+          ? 0.14
+          : 0.22,
+        0.5,
+        dt
+      );
       return {
         tension: this.tension,
         trackingTear: 0.04,
@@ -174,6 +210,7 @@ export class HorrorDirector {
         sanityDelta: 100 - sanity,
         sanityWarp: 0,
         blackoutTriggered: false,
+        crucifixWarded: false,
       };
     }
 
@@ -235,8 +272,13 @@ export class HorrorDirector {
         sanityDelta: Math.min(2.5 * dt, 100 - sanity),
         sanityWarp: 0.04,
         blackoutTriggered: false,
+        crucifixWarded: false,
       };
     }
+
+    const hasHandheldLight = flashlightOn || heavyTorchOn;
+    const hasLight = hasHandheldLight || inLitRoom;
+    const inDark = !hasLight && !nightVisionOn;
 
     // 1. Tension accumulation based on zone depth, darkness, hiding, and escape state
     const zoneBase =
@@ -248,17 +290,23 @@ export class HorrorDirector {
             ? 0.30
             : zone.zoneId === 'cells'
               ? 0.38
-              : zone.zoneId === 'infirmary'
-                ? 0.42
-                : zone.zoneId === 'hydrotherapy'
-                  ? 0.48
-                  : zone.zoneId === 'basement'
-                    ? 0.62
-                    : zone.zoneId === 'sewer'
-                      ? 0.85
-                      : 0.68;
+              : zone.zoneId === 'backyard'
+                ? 0.34
+                : zone.zoneId === 'infirmary'
+                  ? 0.42
+                  : zone.zoneId === 'second_floor'
+                    ? 0.50
+                    : zone.zoneId === 'attic'
+                      ? 0.56
+                      : zone.zoneId === 'hydrotherapy'
+                        ? 0.48
+                        : zone.zoneId === 'basement'
+                          ? 0.62
+                          : zone.zoneId === 'sewer'
+                            ? 0.85
+                            : 0.68;
 
-    const darknessBoost = !flashlightOn && !nightVisionOn && !isHiding ? 0.24 : 0;
+    const darknessBoost = inDark && !isHiding ? 0.24 : 0;
     const panicBoost = sanity < 45 ? (45 - sanity) / 85 : 0;
     const targetTension = Math.min(
       1.0,
@@ -270,7 +318,7 @@ export class HorrorDirector {
           (escapeActive ? 0.35 : 0) +
           (this.sightingActive ? 0.22 : 0) +
           (this.lightsDropoutTimer > 0 ? 0.14 : 0) -
-          (isHiding && !flashlightOn ? 0.28 : 0)
+          (isHiding && !hasHandheldLight ? 0.28 : 0)
       )
     );
     this.tension = THREE.MathUtils.damp(this.tension, targetTension, 0.35, dt);
@@ -336,8 +384,8 @@ export class HorrorDirector {
         trackingTear = Math.max(trackingTear, 0.28 + (zoomLevel > 1.2 ? 0.25 : 0));
       }
 
-      if (flashlightOn && lookingAtEntity && entityDist < 12.5) {
-        this.lampDisperseAccum += dt;
+      if (hasHandheldLight && lookingAtEntity && entityDist < (heavyTorchOn ? 16.5 : 12.5)) {
+        this.lampDisperseAccum += dt * (heavyTorchOn ? 1.35 : 1.0);
       } else {
         this.lampDisperseAccum = Math.max(0, this.lampDisperseAccum - dt * 0.5);
       }
@@ -355,7 +403,9 @@ export class HorrorDirector {
         trackingTear = 0.65;
         if (dispersedByLamp) {
           sanityDelta += 5.5;
-          this.whisperText = 'The halogen beam burned the silhouette out of the frame.';
+          this.whisperText = heavyTorchOn
+            ? 'The heavy searchlight beam burned the silhouette out of the frame.'
+            : 'The halogen beam burned the silhouette out of the frame.';
           this.whisperTimer = 2.6;
         }
         audio.playSpatialCue('static_pop', {
@@ -366,28 +416,30 @@ export class HorrorDirector {
       }
     }
 
-    // 6. Sanity Drain & Recovery (Camcorder Lamp actively stabilizes sanity & prevents passive hallucinations)
+    // 6. Sanity Drain & Recovery (Unlit areas drain sanity; illuminated rooms/lights or closed lockers recover sanity)
     if (isHiding) {
-      if (!flashlightOn && !nightVisionOn) {
+      if (!hasHandheldLight && !nightVisionOn) {
         sanityDelta += 9.5 * dt;
       } else {
-        sanityDelta += 2.2 * dt;
+        sanityDelta += 2.6 * dt;
       }
     } else {
-      const inDark = !flashlightOn && !nightVisionOn;
-      if (zone.zoneId === 'gatehouse') {
-        sanityDelta += (flashlightOn ? 4.2 : inDark ? -0.5 * sanityDropMult : 1.5) * dt;
-      } else {
-        if (inDark) {
-          sanityDelta -= 3.1 * sanityDropMult * dt;
-        } else if (flashlightOn) {
-          // Strong halogen beam suppresses passive darkness hallucinations unless staring at a stalker
-          if (!entity.visible || entityDist >= 10) {
-            sanityDelta += 2.8 * dt;
-          }
-        } else if (this.tension < 0.38 && !entity.visible) {
-          sanityDelta += 0.7 * dt;
+      if (inDark) {
+        const crucifixMult = hasCrucifix ? 0.5 : 1.0;
+        const darkDrainRate =
+          zone.zoneId === 'gatehouse' ? 0.7 : zone.zoneId === 'backyard' ? 2.2 : 3.2;
+        sanityDelta -= darkDrainRate * sanityDropMult * crucifixMult * dt;
+      } else if (!hasLight && nightVisionOn) {
+        // IR gain lets you see in pitch darkness, but true darkness still wears down nerves slowly
+        const crucifixMult = hasCrucifix ? 0.5 : 1.0;
+        sanityDelta -= 0.95 * sanityDropMult * crucifixMult * dt;
+      } else if (hasLight) {
+        // Illuminated areas stabilize nerves and steadily recover sanity when unthreatened
+        if (!entity.visible || entityDist >= 10) {
+          sanityDelta += (inLitRoom ? 3.4 : hasHandheldLight ? 2.2 : 1.6) * dt;
         }
+      } else if (this.tension < 0.38 && !entity.visible) {
+        sanityDelta += 0.7 * dt;
       }
 
       if (entity.visible && entityDist < 10) {
@@ -402,47 +454,78 @@ export class HorrorDirector {
       }
     }
 
-    // 7. Three Escalating Hallucination Tiers (attenuated while camcorder lamp is illuminating the space)
+    // 7. Visual & Auditory Hallucination Threshold (< 25% Sanity triggers acute hallucinations)
     let sanityWarp = 0;
-    if (sanity < 70) {
-      if (sanity >= 45) {
-        sanityWarp = ((70 - sanity) / 25) * 0.25;
-      } else if (sanity >= 20) {
-        sanityWarp = 0.25 + ((45 - sanity) / 25) * 0.38;
-      } else {
-        sanityWarp = 0.63 + ((20 - sanity) / 20) * 0.37;
+    if (sanity < 25) {
+      const severity = (25 - sanity) / 25;
+      sanityWarp = 0.36 + severity * 0.64;
+      if (hasLight && !isHiding) {
+        sanityWarp *= 0.58;
       }
-      if (flashlightOn && !isHiding) {
-        sanityWarp *= 0.42;
-      }
+    } else if (sanity < 45) {
+      // Mild peripheral tension tremor before full hallucination onset below 25%
+      sanityWarp = ((45 - sanity) / 20) * 0.14 * (hasLight ? 0.45 : 1.0);
     }
 
-    // Heartbeat cadence scaled by sanity tier
-    if (sanity < 70 && (!isHiding || sanity < 55)) {
+    // Heartbeat cadence scaled below 50% and spiking below 25%
+    if (sanity < 55 && (!isHiding || sanity < 35)) {
       this.heartbeatTimer -= dt;
       if (this.heartbeatTimer <= 0) {
-        if (sanity < 20) {
-          this.heartbeatTimer = 0.78;
+        if (sanity < 25) {
+          this.heartbeatTimer = 0.74;
           audio.playHeartbeat(0.92);
-        } else if (sanity < 45) {
-          this.heartbeatTimer = 1.32;
-          audio.playHeartbeat(0.58);
         } else {
-          this.heartbeatTimer = 2.35;
-          audio.playHeartbeat(0.28);
+          this.heartbeatTimer = 1.48;
+          audio.playHeartbeat(0.45);
         }
       }
     }
 
-    if (sanity < 45 && !isHiding && !flashlightOn) {
-      trackingTear = Math.max(trackingTear, sanity < 20 ? 0.22 + Math.sin(elapsed * 19) * 0.08 : 0.11);
+    // Visual tearing + auditory hallucinations specifically triggered below 25% Sanity
+    if (sanity < 25 && !isHiding) {
+      trackingTear = Math.max(
+        trackingTear,
+        (hasLight ? 0.12 : 0.24) + Math.abs(Math.sin(elapsed * 18)) * 0.1
+      );
+      this.hallucinationCueTimer -= dt;
+      if (this.hallucinationCueTimer <= 0) {
+        this.hallucinationCueTimer = 3.2 + Math.random() * 3.4;
+        const side = Math.random() < 0.5 ? -1 : 1;
+        const rightX = Math.cos(playerYaw);
+        const rightZ = -Math.sin(playerYaw);
+        const dirX = -Math.sin(playerYaw);
+        const dirZ = -Math.cos(playerYaw);
+        const cuePos = {
+          x: playerPos.x + rightX * side * (1.8 + Math.random() * 1.4) - dirX * 1.2,
+          y: 1.5,
+          z: playerPos.z + rightZ * side * (1.8 + Math.random() * 1.4) - dirZ * 1.2,
+        };
+        const hRoll = Math.random();
+        if (hRoll < 0.38) {
+          audio.playSpatialCue('whisper', cuePos);
+          this.whisperText = 'Hallucination (<25% Sanity): overlapping whispers hiss right behind your neck...';
+          this.whisperTimer = 2.6;
+        } else if (hRoll < 0.7) {
+          audio.playSpatialCue('quiet_smile_laugh', cuePos);
+          this.whisperText = 'Hallucination (<25% Sanity): muffled laughter echoes from an empty corner...';
+          this.whisperTimer = 2.6;
+        } else {
+          audio.playSpatialCue('entity_breath', cuePos);
+          if (!this.sightingActive && !suppressStalkerAndScares && zone.zoneId !== 'gatehouse') {
+            this.spawnHallwaySighting(entity, playerPos, playerYaw, 6.2);
+            this.sightingTimer = 1.35;
+          }
+        }
+      }
+    } else {
+      this.hallucinationCueTimer = 1.8;
     }
 
     // 8. Escape active Stalker patrol OR natural low-sanity (< 35%) manifestation in Sub-Basement
     // Continuous roaming/attacking ghost figures in the Sub-Basement are removed; ghost only stalks there if sanity drops below 35 naturally.
     const lowSanityBasementStalk = zone.zoneId === 'basement' && sanity < 35;
     if ((escapeActive || lowSanityBasementStalk) && !suppressStalkerAndScares && this.jumpscareTimer <= 0) {
-      const hiddenSafe = isHiding && !flashlightOn;
+      const hiddenSafe = isHiding && !hasHandheldLight;
 
       if (hiddenSafe) {
         // Stalker paces slowly off to the side and drifts away instead of attacking
@@ -485,13 +568,23 @@ export class HorrorDirector {
         }
 
         if (dist < 1.65 && this.nextScareWindowTimer < 42) {
-          this.triggerScriptedScare(
-            entity,
-            playerPos,
-            playerYaw,
-            audio,
-            'Your fractured sanity drew it back out of the dark water.'
-          );
+          if (hasCrucifix && this.crucifixWardCooldown <= 0) {
+            crucifixWarded = true;
+            this.crucifixWardCooldown = 28.0;
+            entity.visible = false;
+            trackingTear = Math.max(trackingTear, 0.5);
+            this.whisperText = 'Your Chapel Crucifix burned cold — repelling the stalker ambush!';
+            this.whisperTimer = 3.2;
+            audio.playUiSound('crucifix_ward');
+          } else {
+            this.triggerScriptedScare(
+              entity,
+              playerPos,
+              playerYaw,
+              audio,
+              'Your fractured sanity drew it back out of the dark water.'
+            );
+          }
           this.nextScareWindowTimer = 46 + Math.random() * 22;
           this.stalkerRoamPos.set(
             playerPos.x > 0 ? -12 : 12,
@@ -536,7 +629,7 @@ export class HorrorDirector {
 
       const isWalking =
         this.jumpscareTimer > 0 ||
-        ((escapeActive || lowSanityBasementStalk) && !(isHiding && !flashlightOn));
+        ((escapeActive || lowSanityBasementStalk) && !(isHiding && !hasHandheldLight));
 
       if (headGroup) {
         headGroup.rotation.z = 0.19 + Math.sin(elapsed * 22) * 0.06;
@@ -733,7 +826,7 @@ export class HorrorDirector {
           zone.zoneId !== 'gatehouse' &&
           zone.zoneId !== 'sewer' &&
           (zone.zoneId !== 'basement' || sanity < 35) &&
-          !flashlightOn
+          !hasLight
         ) {
           // Subtle peripheral corner shadow glimpses only (in Sub-Basement, strictly gated below 35% sanity)
           const dist = sanity < 20 ? 7.0 : 10.5;
@@ -775,7 +868,18 @@ export class HorrorDirector {
         !escapeActive &&
         zone.zoneId !== 'gatehouse'
       ) {
-        this.triggerScriptedScare(entity, playerPos, playerYaw, audio);
+        if (hasCrucifix && this.crucifixWardCooldown <= 0) {
+          crucifixWarded = true;
+          this.crucifixWardCooldown = 28.0;
+          this.nextScareWindowTimer = 40 + Math.random() * 24;
+          entity.visible = false;
+          trackingTear = Math.max(trackingTear, 0.45);
+          this.whisperText = 'Your Chapel Crucifix burned cold — repelling an unseen ambush!';
+          this.whisperTimer = 3.2;
+          audio.playUiSound('crucifix_ward');
+        } else {
+          this.triggerScriptedScare(entity, playerPos, playerYaw, audio);
+        }
       }
     }
 
@@ -796,6 +900,7 @@ export class HorrorDirector {
       sanityDelta,
       sanityWarp,
       blackoutTriggered,
+      crucifixWarded,
     };
   }
 }

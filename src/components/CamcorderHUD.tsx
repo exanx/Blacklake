@@ -4,6 +4,7 @@ import {
   Battery,
   ChevronDown,
   ChevronRight,
+  Crosshair,
   Disc,
   Eye,
   FileText,
@@ -12,6 +13,10 @@ import {
   Menu,
   Minimize2,
   Pause,
+  Shield,
+  Sun,
+  Wind,
+  Wrench,
 } from 'lucide-react';
 import { DIFFICULTY_CONFIG, NOTES, REQUIRED_TAPES_FOR_GOOD_ENDING, TAPES } from '../game/storyData';
 import { HudSnapshot } from '../game/types';
@@ -74,21 +79,51 @@ export const CamcorderHUD: React.FC<CamcorderHUDProps> = ({
   const filledBattery = Math.ceil((hud.battery / 100) * segments);
   const filledSanity = Math.ceil((hud.sanity / 100) * segments);
   const sanityStateLabel =
-    hud.sanity >= 70 ? 'STEADY' : hud.sanity >= 45 ? 'SHAKEN' : hud.sanity >= 20 ? 'FRACTURED' : 'PANIC';
+    hud.sanity >= 70
+      ? 'STEADY'
+      : hud.sanity >= 45
+        ? 'SHAKEN'
+        : hud.sanity >= 25
+          ? 'FRACTURED'
+          : hud.sanity >= 12
+            ? 'HALLUCINATING'
+            : 'PANIC';
+
+  const rawVisuals = hud.directorsPass && hud.rawVisuals;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex h-[100dvh] w-[100dvw] flex-col justify-between overflow-hidden p-2.5 sm:p-4 md:p-6 text-[#f2f2f2]">
       {/* Viewfinder outer corner framing brackets */}
-      <div className="pointer-events-none fixed inset-2 sm:inset-4 md:inset-6">
-        <div className="absolute left-0 top-0 h-5 w-5 sm:h-6 sm:w-6 border-l-2 border-t-2 border-white/45" />
-        <div className="absolute right-0 top-0 h-5 w-5 sm:h-6 sm:w-6 border-r-2 border-t-2 border-white/45" />
-        <div className="absolute bottom-0 left-0 h-5 w-5 sm:h-6 sm:w-6 border-b-2 border-l-2 border-white/45" />
-        <div className="absolute bottom-0 right-0 h-5 w-5 sm:h-6 sm:w-6 border-b-2 border-r-2 border-white/45" />
-      </div>
+      {!rawVisuals && (
+        <div className="pointer-events-none fixed inset-2 sm:inset-4 md:inset-6">
+          <div className="absolute left-0 top-0 h-5 w-5 sm:h-6 sm:w-6 border-l-2 border-t-2 border-white/45" />
+          <div className="absolute right-0 top-0 h-5 w-5 sm:h-6 sm:w-6 border-r-2 border-t-2 border-white/45" />
+          <div className="absolute bottom-0 left-0 h-5 w-5 sm:h-6 sm:w-6 border-b-2 border-l-2 border-white/45" />
+          <div className="absolute bottom-0 right-0 h-5 w-5 sm:h-6 sm:w-6 border-b-2 border-r-2 border-white/45" />
+        </div>
+      )}
 
       {/* Top HUD Stack (Minimal Corner Viewfinder + Urgent Top-Edge Alerts) */}
       <div className="flex flex-col gap-1.5">
+        {rawVisuals && showTouchControls && !hud.prologueActive && (
+          <div
+            className="pointer-events-auto flex justify-end px-1 pt-0.5"
+            onTouchStart={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={onPause}
+              aria-label="Pause and Settings"
+              className="inline-flex min-h-[36px] items-center gap-1.5 border border-white/25 bg-black/55 px-2.5 py-1 font-mono-osd text-[11px] text-neutral-100 hover:border-white hover:text-white"
+            >
+              <Pause className="h-3.5 w-3.5 shrink-0" />
+              <span>Menu</span>
+            </button>
+          </div>
+        )}
+
         {/* Top Viewfinder Bar */}
+        {!rawVisuals && (
         <div className="flex items-start justify-between gap-2 sm:gap-4 px-1 pt-0.5 sm:px-2 sm:pt-1">
           {/* Top-Left: Minimal REC + Zone + Collapsible Side Drawer */}
           <div className="min-w-0 flex-1 space-y-1">
@@ -104,7 +139,7 @@ export const CamcorderHUD: React.FC<CamcorderHUDProps> = ({
                 <span className="tabular-nums">{hud.zoomLevel.toFixed(1)}x</span>
               </div>
               <div className="font-mono-osd text-[10px] sm:text-xs leading-tight text-neutral-300 break-words">
-                OCT 24 1986 · {hud.zoneTitle} · {DIFFICULTY_CONFIG[hud.difficulty].label.toUpperCase()}
+                AUG 03 1986 · {hud.zoneTitle} · {DIFFICULTY_CONFIG[hud.difficulty].label.toUpperCase()}
               </div>
             </div>
 
@@ -255,6 +290,33 @@ export const CamcorderHUD: React.FC<CamcorderHUDProps> = ({
                 <Flashlight className="h-3.5 w-3.5" />
                 {hud.flashlightOn ? 'LAMP ON' : 'LAMP OFF'}
               </span>
+              {hud.hasHeavyTorch && (
+                <>
+                  <span className="text-neutral-500">/</span>
+                  <span className={`inline-flex items-center gap-1 ${hud.heavyTorchOn ? 'text-white font-semibold' : 'text-neutral-400'}`}>
+                    <Sun className="h-3.5 w-3.5" />
+                    {hud.heavyTorchOn ? 'TORCH ON' : 'TORCH OFF'}
+                  </span>
+                </>
+              )}
+              {hud.hasCrucifix && (
+                <>
+                  <span className="text-neutral-500">/</span>
+                  <span className="inline-flex items-center gap-1 text-white">
+                    <Shield className="h-3.5 w-3.5" />
+                    CRUCIFIX
+                  </span>
+                </>
+              )}
+              {hud.hasCrowbar && (
+                <>
+                  <span className="text-neutral-500">/</span>
+                  <span className="inline-flex items-center gap-1 text-white">
+                    <Wrench className="h-3.5 w-3.5" />
+                    CROWBAR
+                  </span>
+                </>
+              )}
               <span className="text-neutral-500">/</span>
               <span className={`inline-flex items-center gap-1 ${hud.irUnlocked ? 'text-neutral-200' : 'text-neutral-500'}`}>
                 <Eye className="h-3.5 w-3.5" />
@@ -308,8 +370,41 @@ export const CamcorderHUD: React.FC<CamcorderHUDProps> = ({
                 ({hud.directorsPass ? 'CALM' : sanityStateLabel})
               </span>
             </div>
+
+            <div className="flex items-center gap-2 text-neutral-200">
+              <Crosshair className="h-3.5 w-3.5 text-neutral-300" />
+              <span className="tabular-nums text-white">
+                .38 {hud.directorsPass ? 'INF' : `${hud.revolverAmmo}/${hud.revolverMax}`}
+              </span>
+              <span className="tabular-nums text-neutral-400">
+                {hud.directorsPass
+                  ? '(pass)'
+                  : hud.isReloadingRevolver
+                    ? '(reloading)'
+                    : `(+${hud.revolverReserve} rds)`}
+              </span>
+              {!showTouchControls && (
+                <span className="hidden sm:inline text-neutral-500">[G/X]</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 text-neutral-200">
+              <Wind className="h-3.5 w-3.5 text-neutral-300" />
+              <span className="tabular-nums text-white">
+                DEOD {hud.directorsPass ? 'INF' : hud.deodorantSprays}
+              </span>
+              {hud.scentMaskTimer > 0 && (
+                <span className="tabular-nums font-semibold text-white">
+                  MASK {hud.scentMaskTimer.toFixed(0)}s
+                </span>
+              )}
+              {!showTouchControls && (
+                <span className="hidden sm:inline text-neutral-500">[C]</span>
+              )}
+            </div>
           </div>
         </div>
+        )}
 
         {/* Transient Climax / Escape Alerts Only (Docked Compactly at Top Edge) */}
         <div className="pointer-events-none flex flex-col items-center gap-1.5 px-1">
@@ -317,33 +412,61 @@ export const CamcorderHUD: React.FC<CamcorderHUDProps> = ({
             <div className="border border-white bg-black/92 px-4 py-1.5 text-center font-mono-osd text-xs font-semibold tracking-widest text-white">
               BLACKLAKE PIER — DEPARTING BY MOTOR BOAT INTO THE FOG
             </div>
-          ) : hud.vaultBreachAwaitingTurn ? (
+          ) : hud.vaultStage === 'boss_waiting_turn' ? (
             <div className="border-2 border-white bg-black/95 px-5 py-2 text-center font-mono-osd text-white">
               <div className="text-xs sm:text-sm font-bold tracking-widest">
-                SOMETHING BREACHED BEHIND YOU — TURN AROUND!
+                BLAST DOOR BREACHED BEHIND YOU — TURN AROUND!
               </div>
               <div className="mt-0.5 text-[10px] sm:text-[11px] tracking-wider text-neutral-300">
-                LOUD SOUND AT THE EAST RACK CAN DISORIENT THE MUTANT
+                DRAW YOUR .38 REVOLVER [G] AND DRIVE SUBJECT #408 BACK
               </div>
             </div>
-          ) : hud.soundOverloadActive ? (
+          ) : hud.vaultStage === 'boss_fight' ? (
             <div className="border-2 border-white bg-black/95 px-5 py-2 text-center font-mono-osd text-white">
               <div className="text-xs sm:text-sm font-bold tracking-widest tabular-nums">
-                SOUND ON / MAX VOLUME · {hud.soundOverloadTimer.toFixed(1)}S
+                SUBJECT #408 ATTACKING · FIRE .38 REVOLVER [G] · {hud.vaultBossHp}/{hud.vaultBossMaxHp}
               </div>
               <div className="mt-0.5 text-[10px] sm:text-[11px] tracking-wider text-neutral-300">
-                MUTANT AGGRESSIVE — LOUD SOUND DISORIENTS IT! HIT EAST RACK
+                SHOOT UNTIL IT SHRIEKS &amp; FLEES UPSTAIRS
+              </div>
+            </div>
+          ) : hud.vaultStage === 'jammed' || hud.vaultStage === 'recording' ? (
+            <div className="w-full max-w-md border-2 border-white bg-black/95 px-4 py-2 text-center font-mono-osd text-white">
+              <div className="flex items-center justify-between gap-3 text-[11px] sm:text-xs font-bold tracking-widest tabular-nums">
+                <span>
+                  {hud.screenAimLocked
+                    ? 'DUBBING PROJECTOR SCREEN'
+                    : 'CASSETTE JAMMED — AIM AT NORTH SCREEN'}
+                </span>
+                <span>{Math.round(hud.screenDubProgress * 100)}%</span>
+              </div>
+              <div className="mt-1.5 h-2 w-full border border-white/50 bg-black p-[1px]">
+                <div
+                  className="h-full bg-white transition-[width] duration-75"
+                  style={{ width: `${Math.round(hud.screenDubProgress * 100)}%` }}
+                />
+              </div>
+              <div className="mt-1 text-[10px] tracking-wider text-neutral-300">
+                {hud.screenAimLocked
+                  ? 'HOLD CAMCORDER STEADY ON SCREEN (ZOOM [Z] DUBS FASTER)'
+                  : 'POINT LENS DIRECTLY AT THE NORTH PROJECTION WALL TO RECORD'}
               </div>
             </div>
           ) : hud.zone === 'sewer' ? (
             <div className="border-2 border-white bg-black/92 px-4 py-1.5 text-center font-mono-osd text-[11px] sm:text-xs font-semibold tracking-widest text-white tabular-nums">
-              {hud.collectedTapesCount >= REQUIRED_TAPES_FOR_GOOD_ENDING
-                ? `FLOODED STORM SEWER — SPRINT TO SOUTH LADDER · ${hud.collectedTapesCount}/${TAPES.length} TAPES VERIFIED`
-                : `FLOODED STORM SEWER — ${hud.collectedTapesCount}/${TAPES.length} TAPES (NEED ${REQUIRED_TAPES_FOR_GOOD_ENDING}+) · EXIT HATCH WELDED SHUT`}
+              {!hud.mutantDead
+                ? `STORM SEWER AMBUSH — SHOOT SUBJECT #408 [G] (${hud.sewerBossHp}/${hud.sewerBossMaxHp} REMAINING)`
+                : hud.collectedTapesCount >= REQUIRED_TAPES_FOR_GOOD_ENDING
+                  ? `SUBJECT #408 DEAD — CLIMB SOUTH EXIT LADDER · ${hud.collectedTapesCount}/${TAPES.length} TAPES VERIFIED`
+                  : `SUBJECT #408 DEAD — ${hud.collectedTapesCount}/${TAPES.length} TAPES (NEED ${REQUIRED_TAPES_FOR_GOOD_ENDING}+) · HATCH WELDED`}
             </div>
-          ) : hud.soundOverloadDone && !hud.graveyardEscapeActive ? (
+          ) : (hud.vaultStage === 'cleared' || hud.soundOverloadDone) && !hud.graveyardEscapeActive ? (
             <div className="border border-white/80 bg-black/90 px-4 py-1.5 text-center font-mono-osd text-[11px] sm:text-xs font-semibold tracking-widest text-white">
-              MUTANT DISORIENTED — REACH SUB-BASEMENT SECRET SEWER DOOR
+              {hud.zone === 'backyard'
+                ? hud.hasCrowbar && hud.sewerMapCollected
+                  ? 'CROWBAR & MAP SECURED — PRY OPEN THE SOUTH-EAST STORM SEWER MANHOLE HATCH'
+                  : 'SEARCH NE MAIN STORAGE BUILDING FOR THE CROWBAR & STORM SEWER OUTFALL MAP'
+                : 'SUBJECT #408 REPELLED — EXIT EAST REAR GROUNDS STAIRWELL TO BACKYARD'}
             </div>
           ) : hud.graveyardEscapeActive ? (
             <div className="border border-white bg-black/92 px-4 py-1.5 text-center font-mono-osd text-[11px] sm:text-xs font-semibold tracking-widest text-white">
@@ -354,12 +477,17 @@ export const CamcorderHUD: React.FC<CamcorderHUDProps> = ({
               CIRCUIT COLLAPSE · ESCAPE NORTH · {hud.escapeTimer}S
             </div>
           ) : null}
-          {hud.blackoutBanner && (
+          {hud.mutantStunned && (
+            <div className="border border-white bg-black/90 px-3.5 py-1 font-mono-osd text-[11px] font-semibold tracking-widest text-white">
+              TARGET STAGGERED BY .38 ROUND — KEEP FIRING OR REPOSITION!
+            </div>
+          )}
+          {!rawVisuals && hud.blackoutBanner && (
             <div className="border border-white/75 bg-black/92 px-4 py-1.5 font-mono-osd text-[11px] sm:text-xs font-semibold tracking-widest text-white">
               {hud.blackoutBanner}
             </div>
           )}
-          {hud.cutBanner && !hud.prologueActive && (
+          {!rawVisuals && hud.cutBanner && !hud.prologueActive && (
             <div className="bg-black/80 px-3 py-1 font-mono-osd text-[11px] sm:text-xs tracking-widest text-neutral-200">
               {hud.cutBanner}
             </div>
@@ -421,13 +549,24 @@ export const CamcorderHUD: React.FC<CamcorderHUDProps> = ({
               </div>
             )}
             {!showTouchControls && !hud.pointerLocked && !hud.isPaused && !hud.isHiding && (
-              <button
-                type="button"
-                onClick={onLockPointer}
-                className="pointer-events-auto mt-14 border border-white/30 bg-black/80 px-3.5 py-1.5 font-mono-osd text-[11px] text-neutral-200 hover:border-white hover:text-white"
-              >
-                Click Viewport to Lock Mouse (or Drag to Look)
-              </button>
+              <div className="pointer-events-auto mt-14 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={onLockPointer}
+                  className="border border-white/30 bg-black/80 px-3.5 py-1.5 font-mono-osd text-[11px] text-neutral-200 hover:border-white hover:text-white"
+                >
+                  Click Viewport to Lock Mouse (or Drag to Look)
+                </button>
+                {rawVisuals && (
+                  <button
+                    type="button"
+                    onClick={onPause}
+                    className="border border-white/30 bg-black/80 px-3 py-1.5 font-mono-osd text-[11px] text-neutral-200 hover:border-white hover:text-white"
+                  >
+                    Menu / Settings [Esc]
+                  </button>
+                )}
+              </div>
             )}
           </>
         )}

@@ -13,7 +13,13 @@ export type SpatialCueKind =
   | 'mutant_crawl_growl'
   | 'floorboard_creak'
   | 'metal_scrape'
-  | 'guttural_groan';
+  | 'guttural_groan'
+  | 'mutant_crawl_scrape'
+  | 'mutant_light_hiss'
+  | 'mutant_ragged_breath'
+  | 'mutant_locker_sniff'
+  | 'mutant_death_shriek'
+  | 'mutant_attack_shriek';
 
 export type UiSoundKind =
   | 'click'
@@ -34,7 +40,18 @@ export type UiSoundKind =
   | 'countdown_tick'
   | 'mutant_roar'
   | 'mutant_scream'
-  | 'sound_overload_blast';
+  | 'sound_overload_blast'
+  | 'crucifix_ward'
+  | 'revolver_shot'
+  | 'revolver_empty'
+  | 'revolver_reload'
+  | 'mutant_stun'
+  | 'deodorant_spray'
+  | 'projector_jam'
+  | 'screen_dub_tick'
+  | 'elevator_gate'
+  | 'elevator_hum'
+  | 'elevator_chime';
 
 export class BinauralAudioEngine {
   private ctx: AudioContext | null = null;
@@ -269,7 +286,7 @@ export class BinauralAudioEngine {
     this.droneGain.gain.setTargetAtTime(targetDrone, t, 0.25);
 
     const zoneWind =
-      zone === 'gatehouse' || zone === 'graveyard'
+      zone === 'gatehouse' || zone === 'graveyard' || zone === 'backyard'
         ? 0.22
         : zone === 'basement' || zone === 'sewer'
           ? 0.09
@@ -401,11 +418,16 @@ export class BinauralAudioEngine {
     }
   }
 
-  public playSpatialCue(kind: SpatialCueKind, worldPos: { x: number; y: number; z: number }): void {
+  public playSpatialCue(
+    kind: SpatialCueKind,
+    worldPos: { x: number; y: number; z: number },
+    intensity = 1
+  ): void {
     if (!this.ctx || !this.whiteBuffer || !this.brownBuffer) return;
     const panner = this.createHrtfPanner(worldPos);
     if (!panner) return;
     const now = this.ctx.currentTime;
+    const clampedInt = Math.max(0.3, Math.min(1.65, intensity));
 
     if (kind === 'whisper') {
       // Dry raspy throat clicks & broken static stutter (no airy wind whoosh)
@@ -848,6 +870,288 @@ export class BinauralAudioEngine {
       growlB.start(now + 0.2);
       growlA.stop(now + 2.25);
       growlB.stop(now + 2.25);
+    } else if (kind === 'mutant_crawl_scrape') {
+      // Wet palm slap & claw drag across floor tile/concrete + close blind olfactory sniff
+      const drag = this.ctx.createBufferSource();
+      drag.buffer = this.brownBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(220 + clampedInt * 95 + Math.random() * 55, now);
+      bp.frequency.exponentialRampToValueAtTime(115, now + 0.34);
+      bp.Q.value = 2.4;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.24 * clampedInt, now + 0.035);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      drag.connect(bp);
+      bp.connect(g);
+      g.connect(panner);
+      drag.start(now, Math.random() * 1.4, 0.38);
+
+      // Wet flesh-on-concrete squelch accent when mutant is close
+      if (clampedInt > 0.72) {
+        const wet = this.ctx.createBufferSource();
+        wet.buffer = this.whiteBuffer;
+        const wbp = this.ctx.createBiquadFilter();
+        wbp.type = 'bandpass';
+        wbp.frequency.setValueAtTime(1350, now);
+        wbp.frequency.exponentialRampToValueAtTime(480, now + 0.14);
+        wbp.Q.value = 3.2;
+        const wg = this.ctx.createGain();
+        wg.gain.setValueAtTime(0.001, now);
+        wg.gain.linearRampToValueAtTime(0.11 * (clampedInt - 0.5), now + 0.02);
+        wg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        wet.connect(wbp);
+        wbp.connect(wg);
+        wg.connect(panner);
+        wet.start(now, Math.random() * 1.4, 0.18);
+      }
+
+      const sniff = this.ctx.createBufferSource();
+      sniff.buffer = this.whiteBuffer;
+      const sbp = this.ctx.createBiquadFilter();
+      sbp.type = 'bandpass';
+      sbp.frequency.setValueAtTime(920, now + 0.14);
+      sbp.frequency.linearRampToValueAtTime(1320, now + 0.28);
+      sbp.Q.value = 3.8;
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.001, now + 0.14);
+      sg.gain.linearRampToValueAtTime(0.095 * clampedInt, now + 0.2);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      sniff.connect(sbp);
+      sbp.connect(sg);
+      sg.connect(panner);
+      sniff.start(now + 0.14, Math.random() * 1.4, 0.22);
+    } else if (kind === 'mutant_light_hiss') {
+      // Sharp recoiling hiss when caught in halogen beam or room lights
+      const ws = this.createDistortionNode();
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(140, now + 0.65);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1250, now);
+      bp.frequency.exponentialRampToValueAtTime(520, now + 0.65);
+      bp.Q.value = 2.2;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.32, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+      osc.connect(bp);
+      if (ws) {
+        bp.connect(ws);
+        ws.connect(g);
+      } else {
+        bp.connect(g);
+      }
+      g.connect(panner);
+      osc.start(now);
+      osc.stop(now + 0.75);
+
+      const hiss = this.ctx.createBufferSource();
+      hiss.buffer = this.whiteBuffer;
+      const hbp = this.ctx.createBiquadFilter();
+      hbp.type = 'bandpass';
+      hbp.frequency.value = 2400;
+      hbp.Q.value = 1.6;
+      const hg = this.ctx.createGain();
+      hg.gain.setValueAtTime(0.001, now);
+      hg.gain.linearRampToValueAtTime(0.24, now + 0.03);
+      hg.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+      hiss.connect(hbp);
+      hbp.connect(hg);
+      hg.connect(panner);
+      hiss.start(now, Math.random() * 1.5, 0.62);
+    } else if (kind === 'mutant_ragged_breath') {
+      // Wet raspy inhale + guttural lung rattle scaled by proximity intensity
+      const ws = this.createDistortionNode();
+      const breath = this.ctx.createBufferSource();
+      breath.buffer = this.brownBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(290 + clampedInt * 80, now);
+      bp.frequency.linearRampToValueAtTime(480 + clampedInt * 140, now + 0.24);
+      bp.frequency.exponentialRampToValueAtTime(175, now + 0.72);
+      bp.Q.value = 3.0;
+      const bg = this.ctx.createGain();
+      bg.gain.setValueAtTime(0.001, now);
+      bg.gain.linearRampToValueAtTime(0.2 * clampedInt, now + 0.14);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + 0.76);
+      breath.connect(bp);
+      if (ws) {
+        bp.connect(ws);
+        ws.connect(bg);
+      } else {
+        bp.connect(bg);
+      }
+      bg.connect(panner);
+      breath.start(now, Math.random() * 1.4, 0.8);
+
+      // Low phlegmy throat rattle when nearby
+      if (clampedInt > 0.65) {
+        const rattle = this.ctx.createOscillator();
+        rattle.type = 'sawtooth';
+        rattle.frequency.setValueAtTime(64, now + 0.08);
+        rattle.frequency.linearRampToValueAtTime(48, now + 0.56);
+        const rlp = this.ctx.createBiquadFilter();
+        rlp.type = 'lowpass';
+        rlp.frequency.value = 210 + clampedInt * 90;
+        const rg = this.ctx.createGain();
+        rg.gain.setValueAtTime(0.001, now + 0.06);
+        rg.gain.linearRampToValueAtTime(0.14 * clampedInt, now + 0.18);
+        rg.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+        rattle.connect(rlp);
+        rlp.connect(rg);
+        rg.connect(panner);
+        rattle.start(now + 0.06);
+        rattle.stop(now + 0.64);
+      }
+    } else if (kind === 'mutant_locker_sniff') {
+      // Close olfactory sniffs + metallic louver claw scrape outside locker
+      for (let i = 0; i < 2; i++) {
+        const pt = now + i * 0.34;
+        const sniff = this.ctx.createBufferSource();
+        sniff.buffer = this.whiteBuffer;
+        const sbp = this.ctx.createBiquadFilter();
+        sbp.type = 'bandpass';
+        sbp.frequency.setValueAtTime(840, pt);
+        sbp.frequency.linearRampToValueAtTime(1420, pt + 0.16);
+        sbp.Q.value = 4.2;
+        const sg = this.ctx.createGain();
+        sg.gain.setValueAtTime(0.001, pt);
+        sg.gain.linearRampToValueAtTime(0.22, pt + 0.05);
+        sg.gain.exponentialRampToValueAtTime(0.001, pt + 0.22);
+        sniff.connect(sbp);
+        sbp.connect(sg);
+        sg.connect(panner);
+        sniff.start(pt, Math.random() * 1.5, 0.24);
+      }
+      const rattle = this.ctx.createOscillator();
+      rattle.type = 'sawtooth';
+      rattle.frequency.setValueAtTime(220, now + 0.18);
+      rattle.frequency.linearRampToValueAtTime(145, now + 0.62);
+      const rbp = this.ctx.createBiquadFilter();
+      rbp.type = 'bandpass';
+      rbp.frequency.value = 680;
+      rbp.Q.value = 7.0;
+      const rg = this.ctx.createGain();
+      rg.gain.setValueAtTime(0.001, now + 0.18);
+      rg.gain.linearRampToValueAtTime(0.14, now + 0.24);
+      rg.gain.exponentialRampToValueAtTime(0.001, now + 0.64);
+      rattle.connect(rbp);
+      rbp.connect(rg);
+      rg.connect(panner);
+      rattle.start(now + 0.18);
+      rattle.stop(now + 0.66);
+    } else if (kind === 'mutant_death_shriek') {
+      // Long agonizing shriek collapsing into wet splash thud
+      const ws = this.createDistortionNode();
+      const s1 = this.ctx.createOscillator();
+      const s2 = this.ctx.createOscillator();
+      s1.type = 'sawtooth';
+      s2.type = 'sawtooth';
+      s1.frequency.setValueAtTime(520, now);
+      s1.frequency.linearRampToValueAtTime(860, now + 0.25);
+      s1.frequency.exponentialRampToValueAtTime(92, now + 1.65);
+      s2.frequency.setValueAtTime(542, now);
+      s2.frequency.linearRampToValueAtTime(895, now + 0.25);
+      s2.frequency.exponentialRampToValueAtTime(74, now + 1.65);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1450, now);
+      bp.frequency.exponentialRampToValueAtTime(320, now + 1.65);
+      bp.Q.value = 2.0;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.45, now + 0.08);
+      g.gain.setValueAtTime(0.36, now + 0.7);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.75);
+
+      s1.connect(bp);
+      s2.connect(bp);
+      if (ws) {
+        bp.connect(ws);
+        ws.connect(g);
+      } else {
+        bp.connect(g);
+      }
+      g.connect(panner);
+      s1.start(now);
+      s2.start(now);
+      s1.stop(now + 1.8);
+      s2.stop(now + 1.8);
+
+      const splash = this.ctx.createBufferSource();
+      splash.buffer = this.whiteBuffer;
+      const sbp = this.ctx.createBiquadFilter();
+      sbp.type = 'bandpass';
+      sbp.frequency.setValueAtTime(780, now + 1.25);
+      sbp.frequency.exponentialRampToValueAtTime(240, now + 1.85);
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.001, now + 1.25);
+      sg.gain.linearRampToValueAtTime(0.32, now + 1.32);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 1.9);
+      splash.connect(sbp);
+      sbp.connect(sg);
+      sg.connect(panner);
+      splash.start(now + 1.25, Math.random() * 1.2, 0.7);
+    } else if (kind === 'mutant_attack_shriek') {
+      // Sharp coiled inhalation snapping into a ferocious pre-lunge shriek
+      const ws = this.createDistortionNode();
+      const s1 = this.ctx.createOscillator();
+      const s2 = this.ctx.createOscillator();
+      s1.type = 'sawtooth';
+      s2.type = 'sawtooth';
+      s1.frequency.setValueAtTime(240, now);
+      s1.frequency.exponentialRampToValueAtTime(960, now + 0.18);
+      s1.frequency.exponentialRampToValueAtTime(390, now + 0.72);
+      s2.frequency.setValueAtTime(258, now);
+      s2.frequency.exponentialRampToValueAtTime(1025, now + 0.18);
+      s2.frequency.exponentialRampToValueAtTime(360, now + 0.72);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1650, now);
+      bp.frequency.exponentialRampToValueAtTime(720, now + 0.72);
+      bp.Q.value = 1.9;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.52 * clampedInt, now + 0.045);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.76);
+
+      s1.connect(bp);
+      s2.connect(bp);
+      if (ws) {
+        bp.connect(ws);
+        ws.connect(g);
+      } else {
+        bp.connect(g);
+      }
+      g.connect(panner);
+      s1.start(now);
+      s2.start(now);
+      s1.stop(now + 0.78);
+      s2.stop(now + 0.78);
+
+      const hiss = this.ctx.createBufferSource();
+      hiss.buffer = this.whiteBuffer;
+      const hbp = this.ctx.createBiquadFilter();
+      hbp.type = 'bandpass';
+      hbp.frequency.setValueAtTime(2100, now);
+      hbp.frequency.exponentialRampToValueAtTime(880, now + 0.6);
+      hbp.Q.value = 1.4;
+      const hg = this.ctx.createGain();
+      hg.gain.setValueAtTime(0.001, now);
+      hg.gain.linearRampToValueAtTime(0.32 * clampedInt, now + 0.03);
+      hg.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+      hiss.connect(hbp);
+      hbp.connect(hg);
+      hg.connect(panner);
+      hiss.start(now, Math.random() * 1.4, 0.64);
     }
   }
 
@@ -1181,6 +1485,76 @@ export class BinauralAudioEngine {
         tone(1420, 980, 0.52, 'sawtooth', 0.22, 0.02, true);
         tone(1485, 1020, 0.55, 'sawtooth', 0.18, 0.03, true);
         noiseBurst(0.7, 1650, 1.5, 0.28);
+        break;
+      case 'crucifix_ward':
+        // Silver bell ward resonance + cold chime repelling stalker
+        tone(528, 524, 0.85, 'sine', 0.22, 0, false);
+        tone(792, 786, 0.72, 'triangle', 0.14, 0.03, false);
+        tone(1056, 1044, 0.6, 'sine', 0.1, 0.06, false);
+        tone(110, 42, 0.45, 'sawtooth', 0.16, 0, true);
+        break;
+      case 'revolver_shot':
+        // Snub-nose .38 Special crack + chest thump + corridor echo tail
+        noiseBurst(0.065, 1650, 0.9, 0.42);
+        noiseBurst(0.28, 720, 1.1, 0.26, 0.02);
+        noiseBurst(0.45, 420, 1.4, 0.14, 0.12);
+        tone(168, 44, 0.18, 'sawtooth', 0.38, 0, true);
+        tone(92, 34, 0.26, 'sine', 0.34, 0, false);
+        break;
+      case 'revolver_empty':
+        // Metallic dry-fire hammer snap on empty chamber
+        noiseBurst(0.024, 2400, 4.2, 0.18);
+        tone(380, 210, 0.032, 'triangle', 0.12, 0, false);
+        break;
+      case 'revolver_reload':
+        // Cylinder release click, brass cartridge drops, cylinder spin snap
+        noiseBurst(0.04, 1550, 3.6, 0.16);
+        noiseBurst(0.05, 1950, 4.2, 0.14, 0.18);
+        noiseBurst(0.05, 2050, 4.2, 0.14, 0.34);
+        tone(240, 160, 0.06, 'triangle', 0.11, 0.52, false);
+        noiseBurst(0.06, 1280, 3.2, 0.2, 0.56);
+        break;
+      case 'mutant_stun':
+        // Heavy staggered mutant flinch roar
+        tone(96, 52, 0.55, 'sawtooth', 0.28, 0, true);
+        tone(148, 74, 0.42, 'sawtooth', 0.2, 0.03, true);
+        noiseBurst(0.32, 620, 1.5, 0.22, 0.04);
+        break;
+      case 'deodorant_spray':
+        // Crisp aerosol nozzle depress click + sustained pressurized mist hiss
+        noiseBurst(0.028, 2200, 3.8, 0.14);
+        noiseBurst(0.56, 3600, 0.85, 0.24, 0.02);
+        noiseBurst(0.48, 1950, 1.1, 0.16, 0.04);
+        break;
+      case 'projector_jam':
+        // Stripped sprocket gear grind + jammed tape transport snap
+        tone(142, 48, 0.36, 'sawtooth', 0.28, 0, true);
+        noiseBurst(0.14, 720, 2.8, 0.26, 0.02);
+        noiseBurst(0.24, 1620, 2.0, 0.18, 0.16);
+        break;
+      case 'screen_dub_tick':
+        tone(880, 860, 0.035, 'triangle', 0.06, 0, false);
+        break;
+      case 'elevator_gate':
+        // Collapsing iron scissor gate slide + heavy latch clank
+        noiseBurst(0.24, 720, 2.2, 0.24, 0);
+        noiseBurst(0.14, 1480, 3.0, 0.16, 0.08);
+        noiseBurst(0.1, 920, 2.4, 0.22, 0.24);
+        tone(118, 56, 0.16, 'sawtooth', 0.22, 0.26, true);
+        break;
+      case 'elevator_hum':
+        // 1950s winch motor drone + cable pulley creak across ride
+        tone(56, 66, 1.85, 'sawtooth', 0.18, 0, true);
+        tone(86, 74, 1.8, 'triangle', 0.12, 0.04, false);
+        noiseBurst(0.28, 320, 2.4, 0.12, 0.06);
+        noiseBurst(0.22, 420, 2.8, 0.09, 0.65);
+        noiseBurst(0.24, 360, 2.4, 0.11, 1.25);
+        break;
+      case 'elevator_chime':
+        // Hydraulic brake hiss + vintage brass two-tone arrival chime
+        noiseBurst(0.24, 1380, 1.3, 0.16, 0);
+        tone(784, 778, 0.56, 'sine', 0.22, 0.06, false);
+        tone(587.3, 583, 0.72, 'sine', 0.2, 0.28, false);
         break;
     }
   }

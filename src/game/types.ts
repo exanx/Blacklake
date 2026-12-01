@@ -3,7 +3,10 @@ export type ZoneId =
   | 'graveyard'
   | 'reception'
   | 'cells'
+  | 'backyard'
   | 'infirmary'
+  | 'second_floor'
+  | 'attic'
   | 'hydrotherapy'
   | 'basement'
   | 'vault'
@@ -19,9 +22,24 @@ export type TouchControlMode = 'auto' | 'on' | 'off';
 
 export type MutantState =
   | 'idle'
+  | 'crawling_stalker'
+  | 'fleeing_vent'
+  | 'vent_hidden'
+  | 'vault_boss'
+  | 'sewer_boss'
+  | 'dead'
   | 'aggressive'
   | 'disoriented'
   | 'sewer_pursuit';
+
+export type VaultClimaxStage =
+  | 'idle'
+  | 'screening'
+  | 'jammed'
+  | 'recording'
+  | 'boss_waiting_turn'
+  | 'boss_fight'
+  | 'cleared';
 
 export type InteractableKind =
   | 'tape'
@@ -30,6 +48,7 @@ export type InteractableKind =
   | 'item'
   | 'door'
   | 'swing_door'
+  | 'secret_switch'
   | 'locker'
   | 'keypad'
   | 'breaker'
@@ -43,7 +62,10 @@ export type InteractableKind =
   | 'tomb_lock'
   | 'pier_boat'
   | 'grave_marker'
-  | 'light_switch';
+  | 'light_switch'
+  | 'ammo'
+  | 'deodorant'
+  | 'well';
 
 export interface TapeRecord {
   id: string;
@@ -84,6 +106,7 @@ export interface GameSettings {
   vhsGrain: number;
   reducedFlash: boolean;
   showControlsHint: boolean;
+  rawVisuals: boolean;
 }
 
 export interface SaveData {
@@ -96,6 +119,7 @@ export interface SaveData {
   spareCells: number;
   elapsedTapeSeconds: number;
   flashlightOn: boolean;
+  heavyTorchOn?: boolean;
   nightVisionOn: boolean;
   escapeTimer: number;
   collectedTapes: string[];
@@ -119,6 +143,14 @@ export interface SaveData {
   directorsPass: boolean;
   difficulty?: DifficultyMode;
   endingId?: EndingId;
+  revolverAmmo?: number;
+  revolverReserve?: number;
+  deodorantSprays?: number;
+  mutantHuntUnlocked?: boolean;
+  mutantVentCooldown?: number;
+  vaultStage?: VaultClimaxStage;
+  screenDubProgress?: number;
+  mutantDead?: boolean;
 }
 
 export interface OnboardingTipData {
@@ -137,9 +169,13 @@ export interface HudSnapshot {
   sanity: number;
   spareCells: number;
   flashlightOn: boolean;
+  hasHeavyTorch: boolean;
+  heavyTorchOn: boolean;
+  hasCrucifix: boolean;
   nightVisionOn: boolean;
   isHiding: boolean;
   directorsPass: boolean;
+  rawVisuals: boolean;
   zoomLevel: number;
   stamina: number;
   elapsedTapeSeconds: number;
@@ -171,6 +207,24 @@ export interface HudSnapshot {
   batteryReloadProgress: number;
   difficulty: DifficultyMode;
   irUnlocked: boolean;
+  revolverAmmo: number;
+  revolverMax: number;
+  revolverReserve: number;
+  isReloadingRevolver: boolean;
+  mutantStunned: boolean;
+  deodorantSprays: number;
+  scentMaskTimer: number;
+  mutantHuntUnlocked: boolean;
+  vaultStage: VaultClimaxStage;
+  screenDubProgress: number;
+  screenAimLocked: boolean;
+  vaultBossHp: number;
+  vaultBossMaxHp: number;
+  sewerBossHp: number;
+  sewerBossMaxHp: number;
+  mutantDead: boolean;
+  sewerMapCollected: boolean;
+  hasCrowbar: boolean;
 }
 
 export type ActiveModal =
@@ -190,7 +244,7 @@ export type ActiveModal =
       energizedLabel?: string;
       offlineLabel?: string;
     }
-  | { type: 'death'; reason: string; fromOverloadTimeout: boolean }
+  | { type: 'death'; reason: string; fromOverloadTimeout: boolean; fromMutantKill?: boolean }
   | {
       type: 'ending';
       endingId: EndingId;
@@ -199,4 +253,5 @@ export type ActiveModal =
       tasksCompleted: number;
       timeSeconds: number;
       scaresEndured: number;
+      mutantDead: boolean;
     };

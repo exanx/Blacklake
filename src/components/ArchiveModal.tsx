@@ -7,6 +7,8 @@ interface ArchiveModalProps {
   collectedNoteIds: string[];
   currentZone: ZoneId;
   initialNoteId?: string;
+  directorsPass?: boolean;
+  onTeleportZone?: (zone: ZoneId) => void;
   onClose: () => void;
 }
 
@@ -17,8 +19,10 @@ const ZONE_ORDER: ZoneId[] = [
   'cells',
   'infirmary',
   'hydrotherapy',
+  'second_floor',
   'basement',
   'vault',
+  'backyard',
   'sewer',
 ];
 
@@ -26,6 +30,8 @@ export const ArchiveModal: React.FC<ArchiveModalProps> = ({
   collectedNoteIds,
   currentZone,
   initialNoteId,
+  directorsPass = false,
+  onTeleportZone,
   onClose,
 }) => {
   const available = NOTES.filter((n) => collectedNoteIds.includes(n.id));
@@ -57,7 +63,7 @@ export const ArchiveModal: React.FC<ArchiveModalProps> = ({
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <FileText className="h-4 w-4 text-white shrink-0" />
             <h2 className="font-display text-xl sm:text-2xl font-semibold text-white">
-              Clinical Archive &amp; Wing Schematic
+              Case Archive &amp; Wing Schematic
             </h2>
             <span className="font-mono-osd text-[11px] sm:text-xs text-neutral-400">
               {available.length} of {NOTES.length} Records
@@ -74,20 +80,44 @@ export const ArchiveModal: React.FC<ArchiveModalProps> = ({
         </div>
 
         {/* Facility Progression Strip */}
-        <div className="vhs-scroll flex shrink-0 overflow-x-auto border-b border-white/15 bg-black/60 lg:grid lg:grid-cols-9">
+        <div className="vhs-scroll flex shrink-0 overflow-x-auto border-b border-white/15 bg-black/60">
           {ZONE_ORDER.map((zid, idx) => {
             const isCurrent = zid === currentZone;
             const meta = ZONE_METADATA[zid];
+            if (directorsPass && onTeleportZone) {
+              return (
+                <button
+                  key={zid}
+                  type="button"
+                  onClick={() => onTeleportZone(zid)}
+                  title={`Director’s Pass Fast-Travel: ${meta.title}`}
+                  className={`min-w-[142px] shrink-0 border-r border-white/10 px-3 py-2 text-left transition-colors last:border-r-0 ${
+                    isCurrent
+                      ? 'bg-neutral-900 text-white'
+                      : 'text-neutral-300 hover:bg-neutral-900/70 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 font-mono-osd text-[10px]">
+                    <span className="inline-flex items-center gap-1">
+                      {isCurrent && <MapPin className="h-3 w-3 text-white" />}
+                      AREA {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span className="text-neutral-400">{isCurrent ? 'HERE' : 'WARP'}</span>
+                  </div>
+                  <div className="mt-0.5 truncate text-xs font-medium">{meta.title}</div>
+                </button>
+              );
+            }
             return (
               <div
                 key={zid}
-                className={`min-w-[120px] shrink-0 border-r border-white/10 px-3 py-2 last:border-r-0 md:min-w-0 ${
+                className={`min-w-[135px] shrink-0 border-r border-white/10 px-3 py-2 last:border-r-0 ${
                   isCurrent ? 'bg-neutral-900 text-white' : 'text-neutral-400'
                 }`}
               >
                 <div className="flex items-center gap-1 font-mono-osd text-[10px]">
                   {isCurrent && <MapPin className="h-3 w-3 text-white" />}
-                  <span>AREA 0{idx + 1}</span>
+                  <span>AREA {String(idx + 1).padStart(2, '0')}</span>
                 </div>
                 <div className="mt-0.5 truncate text-xs font-medium">{meta.title}</div>
               </div>
@@ -166,7 +196,7 @@ export const ArchiveModal: React.FC<ArchiveModalProps> = ({
               </div>
             ) : (
               <div className="flex h-full items-center justify-center text-sm text-neutral-400">
-                No clinical records collected yet. Inspect papers on desks and cots.
+                No case files or field notes collected yet. Inspect papers on desks and cots.
               </div>
             )}
           </div>

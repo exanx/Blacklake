@@ -8,8 +8,13 @@ export interface ProceduralTextureSet {
   concreteFloor: THREE.CanvasTexture;
   darkWood: THREE.CanvasTexture;
   gravelGround: THREE.CanvasTexture;
+  treeBark: THREE.CanvasTexture;
+  pineNeedles: THREE.CanvasTexture;
   paperSheet: THREE.CanvasTexture;
   staticScreen: THREE.CanvasTexture;
+  ashlarStone: THREE.CanvasTexture;
+  slateRoof: THREE.CanvasTexture;
+  agedBrick: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -202,6 +207,200 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const staticScreen = finalizeTexture(statC, 1, 1, maxAnisotropy);
 
+  // 10. Deeply Furrowed Woodland Tree Bark
+  const [barkC, bCtx] = makeCanvas(256, 256);
+  bCtx.fillStyle = '#2d2620';
+  bCtx.fillRect(0, 0, 256, 256);
+  for (let s = 0; s < 42; s++) {
+    const xBase = (s / 42) * 256 + (Math.random() - 0.5) * 4;
+    const shade = 22 + Math.floor(Math.random() * 28);
+    bCtx.strokeStyle = `rgb(${shade + 4},${shade},${shade - 3})`;
+    bCtx.lineWidth = 2.5 + Math.random() * 4.5;
+    bCtx.beginPath();
+    let x = xBase;
+    bCtx.moveTo(x, 0);
+    for (let y = 16; y <= 256; y += 16) {
+      x += (Math.random() - 0.5) * 6;
+      bCtx.lineTo(x, y);
+    }
+    bCtx.stroke();
+  }
+  for (let r = 0; r < 65; r++) {
+    const rx = Math.random() * 256;
+    const ry = Math.random() * 256;
+    const v = 54 + Math.floor(Math.random() * 34);
+    bCtx.fillStyle = `rgba(${v + 4},${v},${v - 5},0.55)`;
+    bCtx.fillRect(rx, ry, 2 + Math.random() * 4, 8 + Math.random() * 22);
+  }
+  for (let l = 0; l < 180; l++) {
+    const lv = 18 + Math.floor(Math.random() * 42);
+    bCtx.fillStyle = `rgba(${lv},${lv + 3},${lv - 2},0.45)`;
+    bCtx.fillRect(Math.random() * 256, Math.random() * 256, 2 + Math.random() * 4, 2 + Math.random() * 5);
+  }
+  const treeBark = finalizeTexture(barkC, 2, 3, maxAnisotropy);
+
+  // 11. Alpha-Cutout Pine Needle Bough Cluster
+  const [pineC, pnCtx] = makeCanvas(256, 256);
+  pnCtx.clearRect(0, 0, 256, 256);
+  // Central twig + side sub-twigs
+  pnCtx.strokeStyle = '#2d241c';
+  pnCtx.lineCap = 'round';
+  pnCtx.lineWidth = 6;
+  pnCtx.beginPath();
+  pnCtx.moveTo(128, 250);
+  pnCtx.quadraticCurveTo(126, 130, 128, 18);
+  pnCtx.stroke();
+
+  const twigs: Array<[number, number, number, number]> = [
+    [128, 200, 48, 148],
+    [128, 194, 208, 142],
+    [128, 148, 42, 92],
+    [128, 144, 214, 88],
+    [128, 96, 62, 42],
+    [128, 92, 194, 38],
+  ];
+  pnCtx.lineWidth = 3.5;
+  for (const [x1, y1, x2, y2] of twigs) {
+    pnCtx.beginPath();
+    pnCtx.moveTo(x1, y1);
+    pnCtx.lineTo(x2, y2);
+    pnCtx.stroke();
+
+    // Dense needles radiating along each sub-twig
+    const steps = 22;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const sx = x1 + (x2 - x1) * t;
+      const sy = y1 + (y2 - y1) * t;
+      const baseAng = Math.atan2(y2 - y1, x2 - x1);
+      for (const side of [-1, 1]) {
+        const ang = baseAng + side * (0.45 + Math.random() * 0.55);
+        const len = (18 + Math.random() * 20) * (1 - t * 0.35);
+        const gShade = 32 + Math.floor(Math.random() * 34);
+        pnCtx.strokeStyle = `rgb(${Math.floor(gShade * 0.72)},${gShade + 6},${Math.floor(gShade * 0.68)})`;
+        pnCtx.lineWidth = 2.0 + Math.random() * 1.4;
+        pnCtx.beginPath();
+        pnCtx.moveTo(sx, sy);
+        pnCtx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
+        pnCtx.stroke();
+      }
+    }
+  }
+  // Needles along main central stem
+  for (let y = 24; y <= 232; y += 5) {
+    for (const side of [-1, 1]) {
+      const ang = -Math.PI / 2 + side * (0.55 + Math.random() * 0.5);
+      const len = 18 + Math.random() * 22;
+      const gShade = 28 + Math.floor(Math.random() * 36);
+      pnCtx.strokeStyle = `rgb(${Math.floor(gShade * 0.72)},${gShade + 7},${Math.floor(gShade * 0.68)})`;
+      pnCtx.lineWidth = 2.2;
+      pnCtx.beginPath();
+      pnCtx.moveTo(128, y);
+      pnCtx.lineTo(128 + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      pnCtx.stroke();
+    }
+  }
+  const pineNeedles = new THREE.CanvasTexture(pineC);
+  pineNeedles.colorSpace = THREE.SRGBColorSpace;
+  pineNeedles.wrapS = THREE.ClampToEdgeWrapping;
+  pineNeedles.wrapT = THREE.ClampToEdgeWrapping;
+  pineNeedles.anisotropy = maxAnisotropy;
+  pineNeedles.needsUpdate = true;
+
+  // 12. Weathered Coursed Ashlar Stone Masonry (Sanatorium Exterior Facade)
+  const [stoneC, stCtx] = makeCanvas(512, 512);
+  stCtx.fillStyle = '#333638';
+  stCtx.fillRect(0, 0, 512, 512);
+  const stoneRows = 16;
+  const stoneRowH = 512 / stoneRows;
+  for (let r = 0; r < stoneRows; r++) {
+    const y = r * stoneRowH;
+    const cols = r % 2 === 0 ? 8 : 7;
+    const stagger = r % 2 === 0 ? 0 : 28;
+    let x = -stagger;
+    for (let c = 0; c <= cols + 1; c++) {
+      const bw = 512 / cols + ((r * 13 + c * 7) % 14) - 7;
+      const base = 66 + ((r * 19 + c * 29) % 34);
+      const cool = (c + r) % 3 === 0 ? 4 : -2;
+      stCtx.fillStyle = `rgb(${base},${base + 2},${base + 4 + cool})`;
+      stCtx.fillRect(x + 2, y + 2, bw - 4, stoneRowH - 4);
+      // Subtle top highlight bevel & bottom shadow bevel on each dressed stone block
+      stCtx.fillStyle = 'rgba(210, 215, 222, 0.12)';
+      stCtx.fillRect(x + 2, y + 2, bw - 4, 3);
+      stCtx.fillStyle = 'rgba(8, 10, 12, 0.34)';
+      stCtx.fillRect(x + 2, y + stoneRowH - 5, bw - 4, 3);
+      x += bw;
+    }
+    // Deep recessed mortar line
+    stCtx.fillStyle = 'rgba(14, 15, 17, 0.72)';
+    stCtx.fillRect(0, y, 512, 2.5);
+  }
+  // Stone grain pitting & vertical rainwater/soot grime streaks
+  for (let i = 0; i < 6500; i++) {
+    const v = 24 + Math.floor(Math.random() * 88);
+    stCtx.fillStyle = `rgba(${v},${v + 1},${v + 2},0.22)`;
+    stCtx.fillRect(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 3, 2 + Math.random() * 2);
+  }
+  for (let s = 0; s < 34; s++) {
+    const sx = Math.random() * 512;
+    const sw = 8 + Math.random() * 22;
+    const grad = stCtx.createLinearGradient(sx, 0, sx, 512);
+    grad.addColorStop(0, 'rgba(10,12,14,0.42)');
+    grad.addColorStop(0.45, 'rgba(14,16,18,0.12)');
+    grad.addColorStop(1, 'rgba(8,14,10,0.46)');
+    stCtx.fillStyle = grad;
+    stCtx.fillRect(sx, 0, sw, 512);
+  }
+  const ashlarStone = finalizeTexture(stoneC, 4, 3, maxAnisotropy);
+
+  // 13. Wet Overlapping Slate Roof Shingles
+  const [slateC, slCtx] = makeCanvas(512, 512);
+  slCtx.fillStyle = '#181b1e';
+  slCtx.fillRect(0, 0, 512, 512);
+  const shingleRows = 20;
+  const shH = 512 / shingleRows;
+  const shW = 42;
+  for (let r = 0; r < shingleRows; r++) {
+    const y = r * shH;
+    const off = (r % 2) * (shW / 2);
+    for (let cx = -shW; cx < 512 + shW; cx += shW) {
+      const tone = 24 + ((r * 17 + Math.round(cx) * 11) % 24);
+      slCtx.fillStyle = `rgb(${tone},${tone + 3},${tone + 7})`;
+      slCtx.fillRect(cx + off + 1, y + 1, shW - 2, shH - 2);
+      // Wet slate edge sheen
+      slCtx.fillStyle = 'rgba(140, 158, 174, 0.16)';
+      slCtx.fillRect(cx + off + 1, y + shH - 3, shW - 2, 2);
+      // Mossy weathering on scattered shingles
+      if ((r * 7 + Math.round(cx)) % 11 === 0) {
+        slCtx.fillStyle = 'rgba(42, 54, 42, 0.35)';
+        slCtx.fillRect(cx + off + 3, y + 3, shW - 8, shH - 6);
+      }
+    }
+    slCtx.fillStyle = 'rgba(6, 7, 9, 0.78)';
+    slCtx.fillRect(0, y, 512, 2);
+  }
+  const slateRoof = finalizeTexture(slateC, 5, 3, maxAnisotropy);
+
+  // 14. Aged Dark Chimney & Trim Brick
+  const [brickC, brCtx] = makeCanvas(256, 256);
+  brCtx.fillStyle = '#252120';
+  brCtx.fillRect(0, 0, 256, 256);
+  for (let r = 0; r < 16; r++) {
+    const y = r * 16;
+    const off = (r % 2) * 16;
+    for (let x = -16; x < 272; x += 32) {
+      const v = 42 + ((r * 13 + x * 5) % 28);
+      brCtx.fillStyle = `rgb(${v + 8},${v},${v - 2})`;
+      brCtx.fillRect(x + off + 1.5, y + 1.5, 29, 13);
+    }
+  }
+  for (let i = 0; i < 1600; i++) {
+    const v = 12 + Math.floor(Math.random() * 28);
+    brCtx.fillStyle = `rgba(${v},${v},${v},0.34)`;
+    brCtx.fillRect(Math.random() * 256, Math.random() * 256, 3, 2);
+  }
+  const agedBrick = finalizeTexture(brickC, 2, 3, maxAnisotropy);
+
   return {
     plasterWall,
     linoleumFloor,
@@ -210,8 +409,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     concreteFloor,
     darkWood,
     gravelGround,
+    treeBark,
+    pineNeedles,
     paperSheet,
     staticScreen,
+    ashlarStone,
+    slateRoof,
+    agedBrick,
     dispose: () => {
       plasterWall.dispose();
       linoleumFloor.dispose();
@@ -220,8 +424,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       concreteFloor.dispose();
       darkWood.dispose();
       gravelGround.dispose();
+      treeBark.dispose();
+      pineNeedles.dispose();
       paperSheet.dispose();
       staticScreen.dispose();
+      ashlarStone.dispose();
+      slateRoof.dispose();
+      agedBrick.dispose();
     },
   };
 }
@@ -259,3 +468,232 @@ export function createNightVisionWallMark(textLines: string[]): THREE.CanvasText
   tex.needsUpdate = true;
   return tex;
 }
+
+export function createRoomPlaqueTexture(title: string, code?: string): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 80);
+  ctx.fillStyle = '#181817';
+  ctx.fillRect(0, 0, 256, 80);
+  ctx.strokeStyle = '#9c927d';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 248, 72);
+  ctx.fillStyle = '#9c927d';
+  for (const [rx, ry] of [
+    [14, 14],
+    [242, 14],
+    [14, 66],
+    [242, 66],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(rx, ry, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#ded8c8';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (code) {
+    ctx.font = 'bold 17px monospace';
+    ctx.fillStyle = '#bfb49a';
+    ctx.fillText(code, 128, 25);
+    ctx.font = 'bold 18px serif';
+    ctx.fillStyle = '#e8e2d2';
+    ctx.fillText(title, 128, 52);
+  } else {
+    ctx.font = 'bold 20px serif';
+    ctx.fillText(title, 128, 40);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createWovenRugTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = '#212020';
+  ctx.fillRect(0, 0, 256, 256);
+  // Subtle woven thread noise
+  for (let y = 0; y < 256; y += 2) {
+    for (let x = 0; x < 256; x += 2) {
+      const v = 26 + ((x * 7 + y * 13) % 16);
+      ctx.fillStyle = `rgb(${v + 2},${v},${v - 1})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+  // Ornate faded border bands
+  ctx.strokeStyle = '#47433d';
+  ctx.lineWidth = 12;
+  ctx.strokeRect(14, 14, 228, 228);
+  ctx.strokeStyle = '#5c554b';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(28, 28, 200, 200);
+  ctx.strokeStyle = '#383430';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(36, 36, 184, 184);
+  // Central medallion motif
+  ctx.strokeStyle = '#4e4840';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(128, 66);
+  ctx.lineTo(176, 128);
+  ctx.lineTo(128, 190);
+  ctx.lineTo(80, 128);
+  ctx.closePath();
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createChalkboardTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 160);
+  ctx.fillStyle = '#1b221e';
+  ctx.fillRect(0, 0, 256, 160);
+  for (let i = 0; i < 650; i++) {
+    const v = 28 + Math.floor(Math.random() * 28);
+    ctx.fillStyle = `rgba(${v},${v + 4},${v + 2},0.16)`;
+    ctx.fillRect(Math.random() * 256, Math.random() * 160, 8, 2);
+  }
+  ctx.fillStyle = 'rgba(225,228,220,0.78)';
+  ctx.font = 'bold 15px monospace';
+  ctx.fillText('2F NIGHT DUTY ROSTER', 18, 28);
+  ctx.strokeStyle = 'rgba(225,228,220,0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(16, 36);
+  ctx.lineTo(240, 36);
+  ctx.stroke();
+  ctx.font = '12px monospace';
+  ctx.fillText('23:00  UPPER WARD ROUNDS', 18, 58);
+  ctx.fillText('00:30  DIR. OFFICE LOCKED', 18, 80);
+  ctx.fillText('02:00  LADDER -> ORDERLY RM', 18, 102);
+  ctx.fillText('NOTE:  DO NOT ENTER E. WALL', 18, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createAnatomicalChartTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 160);
+  ctx.fillStyle = '#d4ceb8';
+  ctx.fillRect(0, 0, 256, 160);
+  ctx.strokeStyle = '#38342d';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(8, 8, 240, 144);
+  ctx.fillStyle = '#22201c';
+  ctx.font = 'bold 12px serif';
+  ctx.fillText('FIG. 408 — OSTEOGENIC DRIFT', 22, 26);
+  // Cranial profile + elongated spine diagram
+  ctx.strokeStyle = '#262420';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(66, 76, 22, 28, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(66, 104);
+  ctx.lineTo(66, 142);
+  ctx.stroke();
+  for (let r = 0; r < 6; r++) {
+    ctx.beginPath();
+    ctx.ellipse(142, 68 + r * 12, 26 - r * 2, 6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#3d3830';
+  ctx.font = '10px monospace';
+  ctx.fillText('+38% HUMERUS', 176, 68);
+  ctx.fillText('OPTIC NECROSIS', 174, 88);
+  ctx.fillText('COMPOUND 408', 178, 114);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createXrayLightboxTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 160);
+  ctx.fillStyle = '#0c1014';
+  ctx.fillRect(0, 0, 256, 160);
+  // Two radiograph film sheets side by side
+  for (const ox of [12, 134]) {
+    ctx.fillStyle = '#18222a';
+    ctx.fillRect(ox, 12, 110, 136);
+    ctx.strokeStyle = '#5f7482';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ox, 12, 110, 136);
+  }
+  // Left X-ray: Distorted skull
+  ctx.strokeStyle = 'rgba(208,228,240,0.85)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(67, 68, 24, 34, 0.08, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#0a0e12';
+  ctx.beginPath();
+  ctx.arc(57, 64, 6, 0, Math.PI * 2);
+  ctx.arc(77, 62, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(208,228,240,0.75)';
+  ctx.strokeRect(56, 86, 22, 16);
+  // Right X-ray: Elongated spine & ribs
+  ctx.beginPath();
+  ctx.moveTo(189, 26);
+  ctx.lineTo(189, 136);
+  ctx.stroke();
+  for (let r = 0; r < 6; r++) {
+    ctx.beginPath();
+    ctx.ellipse(189, 44 + r * 14, 30 - r * 2, 7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createClockBacklitTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 124);
+  grad.addColorStop(0, '#9eb2c6');
+  grad.addColorStop(0.75, '#4b5a69');
+  grad.addColorStop(1, '#12161b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = '#14171a';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(128, 128, 114, 0, Math.PI * 2);
+  ctx.stroke();
+  // Cross mullions + halted 04:08 shadow hands seen from inside attic
+  ctx.lineWidth = 4;
+  for (let t = 0; t < 12; t++) {
+    const a = (t / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(128 + Math.sin(a) * 90, 128 - Math.cos(a) * 90);
+    ctx.lineTo(128 + Math.sin(a) * 112, 128 - Math.cos(a) * 112);
+    ctx.stroke();
+  }
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 9;
+  ctx.beginPath();
+  ctx.moveTo(128, 128);
+  ctx.lineTo(128 - Math.sin(2.15) * 60, 128 - Math.cos(2.15) * 60);
+  ctx.stroke();
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(128, 128);
+  ctx.lineTo(128 - Math.sin(0.84) * 86, 128 - Math.cos(0.84) * 86);
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+

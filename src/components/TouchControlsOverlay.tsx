@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Battery, Eye, Flashlight, Hand, PersonStanding, ZoomIn } from 'lucide-react';
+import { Battery, Crosshair, Eye, Flashlight, Hand, PersonStanding, RotateCw, Sun, Wind, ZoomIn } from 'lucide-react';
 import { HudSnapshot } from '../game/types';
 
 interface TouchControlsOverlayProps {
@@ -8,9 +8,13 @@ interface TouchControlsOverlayProps {
   onLookDelta: (dx: number, dy: number) => void;
   onInteract: () => void;
   onToggleLamp: () => void;
+  onToggleHeavyTorch: () => void;
   onToggleNightVision: () => void;
   onToggleZoom: () => void;
   onReloadBattery: () => void;
+  onFireRevolver: () => void;
+  onReloadRevolver: () => void;
+  onSprayDeodorant: () => void;
 }
 
 export const TouchControlsOverlay: React.FC<TouchControlsOverlayProps> = ({
@@ -19,9 +23,13 @@ export const TouchControlsOverlay: React.FC<TouchControlsOverlayProps> = ({
   onLookDelta,
   onInteract,
   onToggleLamp,
+  onToggleHeavyTorch,
   onToggleNightVision,
   onToggleZoom,
   onReloadBattery,
+  onFireRevolver,
+  onReloadRevolver,
+  onSprayDeodorant,
 }) => {
   const stickRef = useRef<HTMLDivElement | null>(null);
   const stickTouchIdRef = useRef<number | null>(null);
@@ -256,6 +264,24 @@ export const TouchControlsOverlay: React.FC<TouchControlsOverlayProps> = ({
             Lamp
           </button>
 
+          {hud.hasHeavyTorch && (
+            <button
+              type="button"
+              onTouchStart={(e) => {
+                e.stopPropagation();
+              }}
+              onClick={onToggleHeavyTorch}
+              className={`inline-flex min-h-[42px] sm:min-h-[44px] min-w-[66px] sm:min-w-[74px] items-center justify-center gap-1 border px-2.5 sm:px-3 py-1.5 sm:py-2 font-mono-osd text-[11px] sm:text-xs whitespace-nowrap shrink-0 touch-none ${
+                hud.heavyTorchOn
+                  ? 'border-white bg-white font-semibold text-black'
+                  : 'border-white/35 bg-black/75 text-neutral-200'
+              }`}
+            >
+              <Sun className="h-3.5 w-3.5" />
+              Torch
+            </button>
+          )}
+
           <button
             type="button"
             onTouchStart={(e) => {
@@ -301,6 +327,57 @@ export const TouchControlsOverlay: React.FC<TouchControlsOverlayProps> = ({
           >
             <Battery className="h-3.5 w-3.5" />
             {hud.isReloadingBattery ? 'Swap' : 'Cell'}
+          </button>
+
+          <button
+            type="button"
+            onTouchStart={(e) => {
+              e.stopPropagation();
+            }}
+            onClick={onFireRevolver}
+            disabled={hud.isHiding || hud.isReloadingRevolver}
+            className={`inline-flex min-h-[42px] sm:min-h-[44px] min-w-[66px] sm:min-w-[74px] items-center justify-center gap-1 border px-2.5 sm:px-3 py-1.5 sm:py-2 font-mono-osd text-[11px] sm:text-xs whitespace-nowrap shrink-0 touch-none disabled:opacity-45 ${
+              hud.revolverAmmo > 0
+                ? 'border-white/60 bg-black/85 text-white active:bg-white active:text-black'
+                : 'border-white/25 bg-black/60 text-neutral-400'
+            }`}
+          >
+            <Crosshair className="h-3.5 w-3.5" />
+            <span className="tabular-nums">.38 ({hud.revolverAmmo})</span>
+          </button>
+
+          <button
+            type="button"
+            onTouchStart={(e) => {
+              e.stopPropagation();
+            }}
+            onClick={onReloadRevolver}
+            disabled={hud.isReloadingRevolver || hud.revolverReserve <= 0 || hud.revolverAmmo >= hud.revolverMax}
+            className="inline-flex min-h-[42px] sm:min-h-[44px] min-w-[66px] sm:min-w-[74px] items-center justify-center gap-1 border border-white/35 bg-black/75 px-2.5 sm:px-3 py-1.5 sm:py-2 font-mono-osd text-[11px] sm:text-xs text-neutral-200 active:border-white disabled:opacity-45 whitespace-nowrap shrink-0 touch-none"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+            <span className="tabular-nums">{hud.isReloadingRevolver ? 'Load...' : `Load (${hud.revolverReserve})`}</span>
+          </button>
+
+          <button
+            type="button"
+            onTouchStart={(e) => {
+              e.stopPropagation();
+            }}
+            onClick={onSprayDeodorant}
+            disabled={hud.isHiding || (!hud.directorsPass && hud.deodorantSprays <= 0)}
+            className={`inline-flex min-h-[42px] sm:min-h-[44px] min-w-[66px] sm:min-w-[74px] items-center justify-center gap-1 border px-2.5 sm:px-3 py-1.5 sm:py-2 font-mono-osd text-[11px] sm:text-xs whitespace-nowrap shrink-0 touch-none disabled:opacity-45 ${
+              hud.scentMaskTimer > 0
+                ? 'border-white bg-white font-semibold text-black'
+                : 'border-white/35 bg-black/75 text-neutral-200 active:border-white'
+            }`}
+          >
+            <Wind className="h-3.5 w-3.5" />
+            <span className="tabular-nums">
+              {hud.scentMaskTimer > 0
+                ? `Mask ${Math.ceil(hud.scentMaskTimer)}s`
+                : `Spray (${hud.directorsPass ? 'INF' : hud.deodorantSprays})`}
+            </span>
           </button>
         </div>
       </div>

@@ -137,7 +137,7 @@ export class SurgeryVideoController {
     ctx.fillRect(293, 214, 24, 62);
 
     if (cycle < 5.5) {
-      // PHASE 1 (0–5.5s): Doctors performing cranial-acoustic surgery on restrained human subject
+      // PHASE 1 (0–5.5s): Researchers forcibly injecting experimental compound into restrained Subject #408
       const pulse = Math.sin(t * 14) * 2.5;
       // Human patient strapped on table
       ctx.fillStyle = '#d0d0d0';
@@ -151,10 +151,10 @@ export class SurgeryVideoController {
       ctx.fillRect(216, 176, 8, 24);
       ctx.fillRect(284, 176, 8, 24);
 
-      // Two doctors leaning over table with surgical instruments
+      // Two researchers pinning patient & driving an oversized glass-steel compound syringe
       for (const [dx, reach] of [
-        [-64, Math.sin(t * 3.8) * 8],
-        [56, Math.cos(t * 4.4) * 7],
+        [-64, Math.sin(t * 3.8) * 6],
+        [56, Math.cos(t * 4.4) * 5],
       ]) {
         const bx = 256 + dx;
         ctx.fillStyle = '#161616';
@@ -173,7 +173,7 @@ export class SurgeryVideoController {
         ctx.fill();
         ctx.fillStyle = '#efefef';
         ctx.fillRect(bx - 11, 102, 22, 11);
-        // Scalpel arm reaching to patient
+        // Arm reaching toward patient shoulder / syringe barrel
         ctx.strokeStyle = '#cfcfcf';
         ctx.lineWidth = 7;
         ctx.beginPath();
@@ -181,6 +181,18 @@ export class SurgeryVideoController {
         ctx.lineTo(256 + dx * 0.25, 174 + reach);
         ctx.stroke();
       }
+
+      // Compound syringe plunging down toward strapped subject
+      const plunge = Math.min(14, (cycle / 5.5) * 16);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(240, 140 + plunge);
+      ctx.lineTo(240, 176 + plunge * 0.4);
+      ctx.stroke();
+      ctx.fillStyle = '#e8e8e8';
+      ctx.fillRect(235, 146 + plunge, 10, 18);
+      ctx.fillRect(233, 138 + plunge, 14, 4);
     } else if (cycle < 9.8) {
       // PHASE 2 (5.5–9.8s): Violent mutation on table — doctors recoil, spine arches & claws sprout
       const mutU = (cycle - 5.5) / 4.3;
@@ -308,17 +320,17 @@ export class SurgeryVideoController {
     ctx.fillStyle = '#f2f2f2';
     ctx.font = 'bold 12px monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('CAM-04 // OPERATING THEATRE · OCT 19 1984', 12, 18);
+    ctx.fillText('CAM-04 // OPERATING THEATRE · OCT 19 1981', 12, 18);
     ctx.textAlign = 'right';
     ctx.fillText(
       overloadDone
-        ? 'AUDIO OVERLOAD // SPECIMEN STUNNED'
+        ? 'MASTER FEED DUBBED // ARCHIVE READY'
         : overloadActive
-          ? 'BREACH! HIT MAX VOLUME!'
+          ? 'CASSETTE JAMMED — FILM SCREEN NOW!'
           : cycle < 5.5
-            ? 'SURGICAL LOG #408'
+            ? 'FORCED INJECTION #408'
             : cycle < 9.8
-              ? 'MUTATION SURGE'
+              ? 'COMPOUND MUTATION'
               : 'SPECIMEN LOOSE',
       W - 12,
       18

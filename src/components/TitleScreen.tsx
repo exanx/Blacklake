@@ -51,12 +51,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               STBY
             </span>
             <span className="text-neutral-500">|</span>
-            <span>OCT 24 1986 · CAM-A</span>
+            <span>AUG 03 1986 · CAM-A</span>
             <span className="hidden text-neutral-500 sm:inline">|</span>
             <span className="hidden text-neutral-300 sm:inline">SP · MONOCHROME</span>
           </div>
           <div className="truncate text-[10px] sm:text-[11px] tracking-wider text-neutral-400">
-            RECOVERED VHS EVIDENCE · BLACKLAKE SHORELINE PIER
+            BLACKLAKE ISLAND DISPATCH · OFFICER MATTHEW RIVERSTON
           </div>
         </div>
 
@@ -97,7 +97,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div className="space-y-5 lg:col-span-7">
           <div className="space-y-2.5">
             <div className="font-mono-osd text-[11px] sm:text-xs tracking-[0.2em] text-neutral-400 uppercase">
-              Case File 86-1024 · Project Stillwater
+              Case File 86-0803 · Officer Matthew Riverston
             </div>
             <h1
               className="font-display text-4xl font-semibold tracking-tight text-white sm:text-5xl xl:text-6xl"
@@ -106,10 +106,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               Blacklake Tape 1986
             </h1>
             <p className="max-w-lg text-xs leading-relaxed text-neutral-300 sm:text-sm">
-              Three weeks after a documentary crew vanished inside Blacklake Sanatorium, their
-              shoulder-mounted VHS camcorder washed ashore at the pier. Step behind the monochrome
-              lens, manage your lamp and IR battery against the dark, and recover at least eight of
-              the ten lost cassettes.
+              On July 13, 1986, investigators Mark Frost, Jane Aurelia, Charles Baron, and Luke
+              Thomas vanished inside abandoned Blacklake Sanatorium—shuttered in 1985 after alleged
+              illegal 1981 experiments. Three weeks later, Officer Matthew Riverston lands with a
+              .38 revolver and a video camera to document the island and recover their lost tapes.
             </p>
           </div>
 
@@ -175,11 +175,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           {/* Concise Field Rig Summary */}
           <div className="border border-white/20 bg-black/80 p-3.5 sm:p-4 space-y-2 text-xs text-neutral-300">
             <div className="font-mono-osd text-[11px] tracking-wider text-white uppercase">
-              Field Camcorder Protocol
+              Field Camcorder &amp; Service Rig
             </div>
             <p className="leading-relaxed text-neutral-400">
-              Unlit rooms inside the sanatorium are pitch-black. Use your halogen lamp (F), flip
-              wall light switches, and check Settings for headphone calibration and sensitivity.
+              Unlit rooms indoors drain sanity in darkness. Flip wall switches, manage your halogen
+              lamp (F), conserve scarce .38 rounds (G fire / X reload) to stagger threats, search
+              the enclosed backyard for a heavy torch (Q) and chapel crucifix, and tune audio in
+              Settings.
             </p>
           </div>
         </div>
@@ -194,7 +196,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <span aria-hidden="true">·</span>
           <span>E / Tap: Interact</span>
           <span aria-hidden="true">·</span>
+          <span>G / X: .38 &amp; Load</span>
+          <span aria-hidden="true">·</span>
           <span>F: Lamp</span>
+          <span aria-hidden="true">·</span>
+          <span>Q: Torch</span>
           <span aria-hidden="true">·</span>
           <span>N: IR</span>
           <span aria-hidden="true">·</span>
@@ -204,7 +210,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <span aria-hidden="true">·</span>
           <span>H: Menu</span>
         </div>
-        <span className="text-neutral-500 whitespace-nowrap">9 AREAS · 2 ENDINGS</span>
+        <span className="text-neutral-500 whitespace-nowrap">10 AREAS · 2 ENDINGS</span>
       </div>
     </div>
   );

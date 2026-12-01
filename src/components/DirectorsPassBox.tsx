@@ -23,7 +23,7 @@ export const DirectorsPassBox: React.FC<DirectorsPassBoxProps> = ({
     const ok = onRedeemCode(code);
     if (ok) {
       setCode('');
-      setFeedback('Unlocked: Unlimited Battery · No Hallucinations');
+      setFeedback('All Doors & Wings Unlocked · All Gear & Tapes · Unlimited .38, Stamina & Power');
     } else {
       setFeedback('Invalid Pass Code');
     }
@@ -48,7 +48,7 @@ export const DirectorsPassBox: React.FC<DirectorsPassBoxProps> = ({
       {active ? (
         <div className="flex items-center justify-between gap-3 pt-0.5">
           <span className="text-xs text-neutral-300">
-            Unlimited battery &amp; hallucinations disabled
+            All doors &amp; wings unlocked · All tapes, notes &amp; gear · IR everywhere · Unlimited .38, stamina &amp; power · Wing fast-travel
           </span>
           <button
             type="button"

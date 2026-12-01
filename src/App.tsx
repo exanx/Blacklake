@@ -42,8 +42,13 @@ const INITIAL_HUD: HudSnapshot = {
   sanity: 100,
   spareCells: 2,
   flashlightOn: true,
+  hasHeavyTorch: false,
+  heavyTorchOn: false,
+  hasCrucifix: false,
+  hasCrowbar: false,
   nightVisionOn: false,
   directorsPass: false,
+  rawVisuals: false,
   isHiding: false,
   zoomLevel: 1.0,
   stamina: 100,
@@ -76,6 +81,23 @@ const INITIAL_HUD: HudSnapshot = {
   batteryReloadProgress: 0,
   difficulty: 'easy',
   irUnlocked: false,
+  revolverAmmo: 3,
+  revolverMax: 6,
+  revolverReserve: 2,
+  isReloadingRevolver: false,
+  mutantStunned: false,
+  deodorantSprays: 2,
+  scentMaskTimer: 0,
+  mutantHuntUnlocked: false,
+  vaultStage: 'idle',
+  screenDubProgress: 0,
+  screenAimLocked: false,
+  vaultBossHp: 4,
+  vaultBossMaxHp: 4,
+  sewerBossHp: 3,
+  sewerBossMaxHp: 3,
+  mutantDead: false,
+  sewerMapCollected: false,
 };
 
 function loadSavedSettings(): GameSettings {
@@ -88,6 +110,7 @@ function loadSavedSettings(): GameSettings {
       ...parsed,
       difficulty: normalizeDifficulty(parsed.difficulty),
       touchControls: normalizeTouchControls(parsed.touchControls),
+      rawVisuals: Boolean(parsed.rawVisuals),
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -343,9 +366,13 @@ export default function App() {
             onLookDelta={handleTouchLookDelta}
             onInteract={() => engineRef.current?.triggerPrimaryInteract()}
             onToggleLamp={() => engineRef.current?.toggleFlashlight()}
+            onToggleHeavyTorch={() => engineRef.current?.toggleHeavyTorch()}
             onToggleNightVision={() => engineRef.current?.toggleNightVision()}
             onToggleZoom={() => engineRef.current?.toggleZoom()}
             onReloadBattery={() => engineRef.current?.reloadBatteryCell()}
+            onFireRevolver={() => engineRef.current?.fireRevolver()}
+            onReloadRevolver={() => engineRef.current?.reloadRevolver()}
+            onSprayDeodorant={() => engineRef.current?.sprayDeodorant()}
           />
         )}
 
@@ -405,6 +432,11 @@ export default function App() {
           collectedNoteIds={engineRef.current.getCollectedNotes()}
           currentZone={hud.zone}
           initialNoteId={modal.initialNoteId}
+          directorsPass={directorsPass}
+          onTeleportZone={(zone) => {
+            setModal({ type: 'none' });
+            engineRef.current?.directorWarpToZone(zone);
+          }}
           onClose={closeModalAndResume}
         />
       )}
@@ -454,9 +486,14 @@ export default function App() {
         <DeathModal
           reason={modal.reason}
           fromOverloadTimeout={modal.fromOverloadTimeout}
+          fromMutantKill={modal.fromMutantKill}
           onRetry={() => {
-            setModal({ type: 'none' });
-            engineRef.current?.retryFromDeath();
+            if (modal.fromMutantKill) {
+              handleStartNew();
+            } else {
+              setModal({ type: 'none' });
+              engineRef.current?.retryFromDeath();
+            }
           }}
           onExitToTitle={handleQuitToTitle}
         />
@@ -470,6 +507,7 @@ export default function App() {
           tasksCompleted={modal.tasksCompleted}
           timeSeconds={modal.timeSeconds}
           scaresEndured={modal.scaresEndured}
+          mutantDead={modal.mutantDead}
           onRestart={handleStartNew}
           onExitToTitle={handleQuitToTitle}
         />
