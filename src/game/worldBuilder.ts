@@ -37,6 +37,8 @@ export interface SwingingDoor {
   id: string;
   pivot: THREE.Group;
   baseRotY: number;
+  secondPivot?: THREE.Group;
+  secondBaseRotY?: number;
   currentAngle: number;
   targetAngle: number;
   isOpen: boolean;
@@ -603,8 +605,42 @@ export function buildZoneWorld(
   const matGravel = track(
     new THREE.MeshStandardMaterial({ map: textures.gravelGround, roughness: 0.96, metalness: 0.0 })
   );
-  const matCeiling = track(
-    new THREE.MeshStandardMaterial({ color: 0x525252, roughness: 0.94, metalness: 0.02 })
+  const matCeilingAcoustic = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.ceilingAcousticTile,
+      color: 0xbcb9b0,
+      roughness: 0.92,
+      metalness: 0.02,
+    })
+  );
+  const matCeilingConcrete = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.ceilingConcreteSlab,
+      color: 0x8e9193,
+      roughness: 0.94,
+      metalness: 0.03,
+    })
+  );
+  const matCeilingWood = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.ceilingWoodPlank,
+      color: 0x9b8c7c,
+      roughness: 0.9,
+      metalness: 0.03,
+    })
+  );
+  const matCeiling =
+    zoneId === 'reception' || zoneId === 'infirmary' || zoneId === 'second_floor'
+      ? matCeilingAcoustic
+      : zoneId === 'attic'
+        ? matCeilingWood
+        : matCeilingConcrete;
+  const matDoorGlass = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x101820,
+      roughness: 0.16,
+      metalness: 0.42,
+    })
   );
   const matPaper = track(
     new THREE.MeshStandardMaterial({ map: textures.paperSheet, roughness: 0.85, metalness: 0.0 })
@@ -617,6 +653,73 @@ export function buildZoneWorld(
   );
   const matBulbOn = track(new THREE.MeshBasicMaterial({ color: 0xf4f4f4 }));
 
+  // World-metric UV tile span (in meters per full canvas repeat) to eliminate UV stretching
+  const worldUvScale = new Map<THREE.Material, [number, number]>([
+    [matPlaster, [3.4, 3.6]],
+    [matTileWall, [2.2, 2.2]],
+    [matLinoleum, [2.4, 2.4]],
+    [matConcrete, [2.8, 2.8]],
+    [matWood, [2.2, 2.2]],
+    [matMetal, [2.2, 2.2]],
+    [matGravel, [4.2, 4.2]],
+    [matCeilingAcoustic, [2.4, 2.4]],
+    [matCeilingConcrete, [2.8, 2.8]],
+    [matCeilingWood, [2.4, 2.4]],
+  ]);
+
+  const getTexRepeat = (mat: THREE.Material): [number, number] => {
+    const std = mat as THREE.MeshStandardMaterial;
+    const map = std.map;
+    return [map?.repeat?.x || 1, map?.repeat?.y || 1];
+  };
+
+  const applyPlaneWorldUvs = (
+    geo: THREE.PlaneGeometry,
+    w: number,
+    h: number,
+    mat: THREE.Material
+  ) => {
+    const span = worldUvScale.get(mat);
+    if (!span) return;
+    const [rx, ry] = getTexRepeat(mat);
+    const sx = w / (span[0] * rx);
+    const sy = h / (span[1] * ry);
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sy);
+    }
+    uv.needsUpdate = true;
+  };
+
+  const applyBoxWorldUvs = (
+    geo: THREE.BoxGeometry,
+    w: number,
+    h: number,
+    d: number,
+    mat: THREE.Material
+  ) => {
+    const span = worldUvScale.get(mat);
+    if (!span) return;
+    const [rx, ry] = getTexRepeat(mat);
+    const uv = geo.attributes.uv;
+    const norm = geo.attributes.normal;
+    for (let i = 0; i < uv.count; i++) {
+      const nx = Math.abs(norm.getX(i));
+      const ny = Math.abs(norm.getY(i));
+      let faceW = w;
+      let faceH = h;
+      if (nx > 0.5) {
+        faceW = d;
+        faceH = h;
+      } else if (ny > 0.5) {
+        faceW = w;
+        faceH = d;
+      }
+      uv.setXY(i, uv.getX(i) * (faceW / (span[0] * rx)), uv.getY(i) * (faceH / (span[1] * ry)));
+    }
+    uv.needsUpdate = true;
+  };
+
   const addWall = (
     x1: number,
     z1: number,
@@ -627,22 +730,30 @@ export function buildZoneWorld(
     addCollider = true,
     colliderId?: string
   ): THREE.Mesh => {
-    const w = Math.max(0.18, Math.abs(x2 - x1));
-    const d = Math.max(0.18, Math.abs(z2 - z1));
+    const dx = Math.abs(x2 - x1);
+    const dz = Math.abs(z2 - z1);
+    const isEW = dx >= dz;
+    // Slight deterministic axis delta prevents coplanar Z-fighting at corners and T-junctions
+    const meshW = Math.max(isEW ? 0.18 : 0.176, dx);
+    const meshD = Math.max(isEW ? 0.184 : 0.18, dz);
+    const meshH = isEW ? height + 0.002 : height - 0.002;
+    const colW = Math.max(0.18, dx);
+    const colD = Math.max(0.18, dz);
     const cx = (x1 + x2) / 2;
     const cz = (z1 + z2) / 2;
-    const geo = track(new THREE.BoxGeometry(w, height, d));
+    const geo = track(new THREE.BoxGeometry(meshW, meshH, meshD));
+    applyBoxWorldUvs(geo, meshW, meshH, meshD, mat);
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(cx, height / 2, cz);
+    mesh.position.set(cx, meshH / 2, cz);
     mesh.receiveShadow = !isSoftwareGl;
     mesh.castShadow = !isSoftwareGl;
     root.add(mesh);
     if (addCollider) {
       colliders.push({
-        minX: cx - w / 2,
-        maxX: cx + w / 2,
-        minZ: cz - d / 2,
-        maxZ: cz + d / 2,
+        minX: cx - colW / 2,
+        maxX: cx + colW / 2,
+        minZ: cz - colD / 2,
+        maxZ: cz + colD / 2,
         id: colliderId,
         active: true,
       });
@@ -659,10 +770,12 @@ export function buildZoneWorld(
     ceilY = 3.6,
     mat: THREE.Material = matPlaster
   ) => {
-    const h = Math.max(0.2, ceilY - doorTop);
-    const w = Math.max(0.2, Math.abs(x2 - x1));
-    const d = Math.max(0.2, Math.abs(z2 - z1));
-    const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(w, h, d)), mat);
+    const h = Math.max(0.2, ceilY - doorTop - 0.004);
+    const w = Math.max(0.188, Math.abs(x2 - x1));
+    const d = Math.max(0.188, Math.abs(z2 - z1));
+    const geo = track(new THREE.BoxGeometry(w, h, d));
+    applyBoxWorldUvs(geo, w, h, d, mat);
+    const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set((x1 + x2) / 2, doorTop + h / 2, (z1 + z2) / 2);
     root.add(mesh);
   };
@@ -675,7 +788,8 @@ export function buildZoneWorld(
     floorMat: THREE.Material,
     hasCeiling = true,
     ceilingY = 3.6,
-    floorY = 0
+    floorY = 0,
+    ceilingMatOverride?: THREE.Material
   ) => {
     const w = maxX - minX;
     const d = maxZ - minZ;
@@ -683,6 +797,7 @@ export function buildZoneWorld(
     const cz = (minZ + maxZ) / 2;
 
     const floorGeo = track(new THREE.PlaneGeometry(w, d));
+    applyPlaneWorldUvs(floorGeo, w, d, floorMat);
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(cx, floorY, cz);
@@ -690,8 +805,10 @@ export function buildZoneWorld(
     root.add(floor);
 
     if (hasCeiling) {
+      const cMat = ceilingMatOverride ?? matCeiling;
       const ceilGeo = track(new THREE.PlaneGeometry(w, d));
-      const ceil = new THREE.Mesh(ceilGeo, matCeiling);
+      applyPlaneWorldUvs(ceilGeo, w, d, cMat);
+      const ceil = new THREE.Mesh(ceilGeo, cMat);
       ceil.rotation.x = Math.PI / 2;
       ceil.position.set(cx, ceilingY, cz);
       root.add(ceil);
@@ -906,7 +1023,90 @@ export function buildZoneWorld(
     return item;
   };
 
-  // Physical hinged swinging door (anchors pivot at edge so door rotates realistically)
+  // Reusable recessed two-panel door leaf assembly (zero coplanar Z-fighting)
+  const buildDoorLeaf = (
+    leafW: number,
+    mat: THREE.Material,
+    options?: {
+      hasViewport?: boolean;
+      astragal?: boolean;
+      isDouble?: boolean;
+    }
+  ): THREE.Group => {
+    const leaf = new THREE.Group();
+    const isDouble = Boolean(options?.isDouble);
+    const startX = 0.03;
+    const endX = leafW - (isDouble ? 0.008 : 0.03);
+    const actualW = Math.max(0.45, endX - startX);
+    const midX = (startX + endX) / 2;
+    const stileW = Math.min(0.11, actualW * 0.14);
+    const innerW = Math.max(0.2, actualW - stileW * 2);
+
+    const addPart = (
+      pw: number,
+      ph: number,
+      pd: number,
+      px: number,
+      py: number,
+      pz: number,
+      pMat: THREE.Material
+    ) => {
+      const geo = track(new THREE.BoxGeometry(pw, ph, pd));
+      applyBoxWorldUvs(geo, pw, ph, pd, pMat);
+      const m = new THREE.Mesh(geo, pMat);
+      m.position.set(px, py, pz);
+      leaf.add(m);
+    };
+
+    // 1. Recessed inner core backing (z = 0.062)
+    addPart(actualW - 0.06, 2.52, 0.062, midX, 1.30, 0, mat);
+
+    // 2. Stile & Rail outer frame (z = 0.098, proud by 18mm per side)
+    addPart(stileW, 2.58, 0.098, startX + stileW / 2, 1.30, 0, mat);
+    addPart(stileW, 2.58, 0.098, endX - stileW / 2, 1.30, 0, mat);
+    addPart(innerW, 0.28, 0.098, midX, 0.15, 0, mat); // Bottom rail
+    addPart(innerW, 0.22, 0.098, midX, 1.15, 0, mat); // Lock/mid rail
+    addPart(innerW, 0.22, 0.098, midX, 2.48, 0, mat); // Top rail
+
+    // 3. Lower recessed beveled panel insert (z = 0.078)
+    addPart(Math.max(0.14, innerW - 0.07), 0.67, 0.078, midX, 0.665, 0, mat);
+
+    // 4. Upper recessed panel insert or framed wired observation viewport
+    if (options?.hasViewport) {
+      const vpW = Math.min(0.36, Math.max(0.24, innerW * 0.56));
+      const vpH = 0.48;
+      const vpY = 1.84;
+      // Lower half of upper panel cavity below glass bezel
+      addPart(Math.max(0.14, innerW - 0.07), 0.26, 0.078, midX, 1.41, 0, mat);
+      // Recessed dark glass pane + slender steel wire mesh bars
+      addPart(vpW - 0.05, vpH - 0.05, 0.068, midX, vpY, 0, matDoorGlass);
+      addPart(0.012, vpH - 0.05, 0.074, midX, vpY, 0, matDarkMetal);
+      addPart(vpW - 0.05, 0.012, 0.074, midX, vpY, 0, matDarkMetal);
+      // 4-piece proud viewport bezel frame (z = 0.104)
+      const rim = 0.032;
+      addPart(vpW, rim, 0.104, midX, vpY + vpH / 2 - rim / 2, 0, matDarkMetal);
+      addPart(vpW, rim, 0.104, midX, vpY - vpH / 2 + rim / 2, 0, matDarkMetal);
+      addPart(rim, vpH - rim * 2, 0.104, midX - vpW / 2 + rim / 2, vpY, 0, matDarkMetal);
+      addPart(rim, vpH - rim * 2, 0.104, midX + vpW / 2 - rim / 2, vpY, 0, matDarkMetal);
+    } else {
+      addPart(Math.max(0.14, innerW - 0.07), 1.03, 0.078, midX, 1.815, 0, mat);
+    }
+
+    // 5. Bottom kick plate, top edge cap, escutcheon & dual-sided lever handle
+    addPart(actualW - 0.05, 0.23, 0.104, midX, 0.125, 0, matDarkMetal);
+    addPart(actualW - 0.01, 0.045, 0.104, midX, 2.58, 0, matDarkMetal);
+    addPart(0.05, 0.21, 0.112, endX - 0.1, 1.12, 0, matDarkMetal);
+    addPart(0.13, 0.034, 0.185, endX - 0.13, 1.12, 0, matTapeLabel);
+
+    // 6. Central astragal meeting strip for double-leaf doors
+    if (options?.astragal) {
+      addPart(0.044, 2.58, 0.112, endX + 0.004, 1.30, 0, matDarkMetal);
+    }
+
+    return leaf;
+  };
+
+  // Physical hinged swinging door (supports single-leaf and symmetric double-leaf wing doors)
   const addSwingingDoor = (
     id: string,
     cx: number,
@@ -922,13 +1122,16 @@ export function buildZoneWorld(
       hasViewport?: boolean;
       barred?: boolean;
       ceilY?: number;
+      doubleLeaf?: boolean;
     }
   ) => {
     const locked = Boolean(options?.locked && !state.unlockedDoors.has(id));
     const startOpen = Boolean(options?.startOpen && !locked);
     const mat = options?.mat ?? matWood;
+    const doubleLeaf = options?.doubleLeaf ?? (width >= 2.15 && !options?.barred);
     // Note: panel extends along +X from pivot. At angle=0, -PI/2 maps +X to +Z so it spans [cz-w/2, cz+w/2].
     const baseRotY = axis === 'x' ? 0 : -Math.PI / 2;
+    const secondBaseRotY = baseRotY + Math.PI;
 
     if (axis === 'x') {
       addDoorLintel(cx - width / 2, cz, cx + width / 2, cz, 2.62, options?.ceilY ?? 3.6);
@@ -955,6 +1158,8 @@ export function buildZoneWorld(
     const initAngle = startOpen ? 1.48 : 0;
     pivot.rotation.y = baseRotY + initAngle;
 
+    let secondPivot: THREE.Group | undefined;
+
     if (options?.barred) {
       // Open steel-barred prison cell gate (allows seeing & shining lamp light straight through)
       const topBar = new THREE.Mesh(track(new THREE.BoxGeometry(width - 0.04, 0.1, 0.09)), matDarkMetal);
@@ -978,23 +1183,38 @@ export function buildZoneWorld(
         bar.position.set(bx, 1.29, 0);
         pivot.add(bar);
       }
-    } else {
-      // Solid door panel offset from hinge by +width/2 along local X
-      const panel = new THREE.Mesh(track(new THREE.BoxGeometry(width - 0.06, 2.58, 0.1)), mat);
-      panel.position.set(width / 2, 1.29, 0);
-      const handleF = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.04, 0.2)), matTapeLabel);
-      handleF.position.set(width - 0.22, 1.12, 0);
-      const trimTop = new THREE.Mesh(track(new THREE.BoxGeometry(width - 0.04, 0.08, 0.12)), matDarkMetal);
-      trimTop.position.set(width / 2, 2.54, 0);
-      const kickPlate = new THREE.Mesh(track(new THREE.BoxGeometry(width - 0.12, 0.34, 0.115)), matDarkMetal);
-      kickPlate.position.set(width / 2, 0.19, 0);
-      pivot.add(panel, handleF, trimTop, kickPlate);
-
-      if (options?.hasViewport) {
-        const slit = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 0.48, 0.125)), matDarkMetal);
-        slit.position.set(width / 2, 1.68, 0);
-        pivot.add(slit);
+    } else if (doubleLeaf) {
+      const leafW = width / 2;
+      pivot.add(
+        buildDoorLeaf(leafW, mat, {
+          hasViewport: options?.hasViewport,
+          astragal: true,
+          isDouble: true,
+        })
+      );
+      secondPivot = new THREE.Group();
+      if (axis === 'x') {
+        secondPivot.position.set(cx + width / 2, 0, cz);
+      } else {
+        secondPivot.position.set(cx, 0, cz + width / 2);
       }
+      secondPivot.rotation.y = secondBaseRotY - initAngle;
+      secondPivot.add(
+        buildDoorLeaf(leafW, mat, {
+          hasViewport: options?.hasViewport,
+          astragal: false,
+          isDouble: true,
+        })
+      );
+      root.add(secondPivot);
+    } else {
+      pivot.add(
+        buildDoorLeaf(width, mat, {
+          hasViewport: options?.hasViewport,
+          astragal: false,
+          isDouble: false,
+        })
+      );
     }
 
     root.add(pivot);
@@ -1051,6 +1271,8 @@ export function buildZoneWorld(
       id,
       pivot,
       baseRotY,
+      secondPivot,
+      secondBaseRotY: doubleLeaf ? secondBaseRotY : undefined,
       currentAngle: initAngle,
       targetAngle: initAngle,
       isOpen: startOpen,
@@ -1726,19 +1948,29 @@ export function buildZoneWorld(
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.rotation.y = rotY;
-    const panel = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 2.6, 0.14)), mat);
-    panel.position.y = 1.3;
     const frameL = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 2.72, 0.24)), matDarkMetal);
-    frameL.position.set(-0.92, 1.36, 0);
+    frameL.position.set(-0.94, 1.36, 0);
     const frameR = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 2.72, 0.24)), matDarkMetal);
-    frameR.position.set(0.92, 1.36, 0);
-    const header = new THREE.Mesh(track(new THREE.BoxGeometry(1.98, 0.16, 0.24)), matDarkMetal);
+    frameR.position.set(0.94, 1.36, 0);
+    const header = new THREE.Mesh(track(new THREE.BoxGeometry(2.02, 0.16, 0.24)), matDarkMetal);
     header.position.set(0, 2.68, 0);
-    const pushBar = new THREE.Mesh(track(new THREE.BoxGeometry(1.2, 0.06, 0.2)), matTapeLabel);
-    pushBar.position.set(0, 1.1, 0);
-    const porthole = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.46, 0.16)), matDarkMetal);
-    porthole.position.set(0, 1.72, 0);
-    g.add(panel, frameL, frameR, header, pushBar, porthole);
+
+    const leftLeaf = buildDoorLeaf(0.87, mat, {
+      hasViewport: true,
+      astragal: true,
+      isDouble: true,
+    });
+    leftLeaf.position.set(-0.87, 0, 0);
+
+    const rightLeaf = buildDoorLeaf(0.87, mat, {
+      hasViewport: true,
+      astragal: false,
+      isDouble: true,
+    });
+    rightLeaf.position.set(0.87, 0, 0);
+    rightLeaf.rotation.y = Math.PI;
+
+    g.add(frameL, frameR, header, leftLeaf, rightLeaf);
     root.add(g);
 
     registerInteractable(
@@ -2834,7 +3066,7 @@ export function buildZoneWorld(
     addSupplyCrates(4.5, -4.4, -0.18, true);
 
     // East Boathouse Shed with raised floor slab & pitched timber/metal gable roof
-    addFloorCeiling(5.6, 10.6, -2.0, 2.8, matConcrete, true, 2.8, 0.045);
+    addFloorCeiling(5.6, 10.6, -2.0, 2.8, matConcrete, true, 2.8, 0.045, matCeilingWood);
     const boathouseSill = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 0.045, 1.85)), matWood);
     boathouseSill.position.set(5.6, 0.0225, 0.4);
     root.add(boathouseSill);
@@ -4911,8 +5143,14 @@ export function buildZoneWorld(
       })
     );
 
+    // Register backyard ground materials for world-metric UV tiling
+    worldUvScale.set(matForestSoil, [3.6, 3.6]);
+    worldUvScale.set(matOuterSoil, [3.6, 3.6]);
+
     // Outer dark woodland floor skirt beyond the 12-foot compound walls
-    const outerSkirt = new THREE.Mesh(track(new THREE.PlaneGeometry(124, 124)), matOuterSoil);
+    const outerSkirtGeo = track(new THREE.PlaneGeometry(124, 124));
+    applyPlaneWorldUvs(outerSkirtGeo, 124, 124, matOuterSoil);
+    const outerSkirt = new THREE.Mesh(outerSkirtGeo, matOuterSoil);
     outerSkirt.rotation.x = -Math.PI / 2;
     outerSkirt.position.y = -0.025;
     root.add(outerSkirt);
@@ -6691,7 +6929,7 @@ export function buildZoneWorld(
     addWall(17.2, 2.5, 20.0, 2.5, ceilY, matPlaster);
 
     // Enclosed Floor 2 Service Elevator Shaft (x = 3.2..5.4, z = 2.5..4.95, directly aligned above Floor 1 Reception Shaft!)
-    addFloorCeiling(3.2, 5.4, 2.5, 4.95, matDarkMetal, true, 3.15, 0.015);
+    addFloorCeiling(3.2, 5.4, 2.5, 4.95, matDarkMetal, true, 3.15, 0.015, matCeilingConcrete);
     addWall(3.2, 2.5, 3.2, 4.95, ceilY, matPlaster);
     addWall(5.4, 2.5, 5.4, 4.95, ceilY, matPlaster);
     addWall(3.2, 4.95, 5.4, 4.95, ceilY, matPlaster);
@@ -7056,21 +7294,26 @@ export function buildZoneWorld(
     // Sloped Gable Roof Decks meeting at ridge y = 4.65 (eaves y = 0.75 at z = +-7.2)
     const matRoofInside = track(
       new THREE.MeshStandardMaterial({
-        map: textures.darkWood,
-        color: 0x3f3730,
+        map: textures.ceilingWoodPlank,
+        color: 0x8e7f70,
         roughness: 0.92,
         metalness: 0.03,
         side: THREE.DoubleSide,
       })
     );
+    worldUvScale.set(matRoofInside, [2.4, 2.4]);
     const slopeRun = 7.2;
     const slopeRise = 3.9;
     const slopeLen = Math.hypot(slopeRun, slopeRise);
     const slopeAngle = Math.atan2(slopeRise, slopeRun);
-    const roofDeckN = new THREE.Mesh(track(new THREE.PlaneGeometry(26.4, slopeLen)), matRoofInside);
+    const roofDeckNGeo = track(new THREE.PlaneGeometry(26.4, slopeLen));
+    applyPlaneWorldUvs(roofDeckNGeo, 26.4, slopeLen, matRoofInside);
+    const roofDeckN = new THREE.Mesh(roofDeckNGeo, matRoofInside);
     roofDeckN.position.set(0, 0.75 + slopeRise / 2, -slopeRun / 2);
     roofDeckN.rotation.x = Math.PI / 2 - slopeAngle;
-    const roofDeckS = new THREE.Mesh(track(new THREE.PlaneGeometry(26.4, slopeLen)), matRoofInside);
+    const roofDeckSGeo = track(new THREE.PlaneGeometry(26.4, slopeLen));
+    applyPlaneWorldUvs(roofDeckSGeo, 26.4, slopeLen, matRoofInside);
+    const roofDeckS = new THREE.Mesh(roofDeckSGeo, matRoofInside);
     roofDeckS.position.set(0, 0.75 + slopeRise / 2, slopeRun / 2);
     roofDeckS.rotation.x = Math.PI / 2 + slopeAngle;
     const ridgeBeam = new THREE.Mesh(track(new THREE.BoxGeometry(26.2, 0.24, 0.22)), matWood);
@@ -7626,8 +7869,8 @@ export function buildZoneWorld(
 
     addFloorCeiling(-16, 16, -16, 16, matConcrete, true, 3.5);
     addWall(-16, -16, 16, -16, 3.5, matConcrete);
-    addWall(-16, 16, -10.8, 16, 3.5, matConcrete);
-    addWall(-8.2, 16, 16, 16, 3.5, matConcrete);
+    addWall(-16, 16, -12.8, 16, 3.5, matConcrete);
+    addWall(-6.2, 16, 16, 16, 3.5, matConcrete);
     addWall(-16, -16, -16, 16, 3.5, matConcrete);
     addWall(16, -16, 16, 16, 3.5, matConcrete);
 
@@ -7638,8 +7881,8 @@ export function buildZoneWorld(
     addWall(-12.8, 16.0, -12.8, 25.0, 3.1, matConcrete);
     addWall(-6.2, 16.0, -6.2, 25.0, 3.1, matConcrete);
     addWall(-12.8, 25.0, -6.2, 25.0, 3.1, matMetal);
-    addWall(-12.8, 16.0, -10.8, 16.0, 3.1, matConcrete);
-    addWall(-8.2, 16.0, -6.2, 16.0, 3.1, matConcrete);
+    addWall(-12.8, 16.0, -10.8, 16.0, 3.5, matConcrete);
+    addWall(-8.2, 16.0, -6.2, 16.0, 3.5, matConcrete);
 
     // Sewer drainage floor grates & arched ribs
     for (let gz = 17.5; gz <= 23.5; gz += 2.0) {
@@ -7665,7 +7908,7 @@ export function buildZoneWorld(
         mat: matMetal,
         locked: !sewerBulkheadOpen,
         hasViewport: true,
-        ceilY: 3.1,
+        ceilY: 3.5,
         startOpen: false,
       }
     );

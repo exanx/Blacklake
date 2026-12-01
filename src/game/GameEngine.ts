@@ -4217,6 +4217,9 @@ export class GameEngine {
         if (Math.abs(door.currentAngle - door.targetAngle) > 0.002) {
           door.currentAngle = THREE.MathUtils.damp(door.currentAngle, door.targetAngle, 7.5, dt);
           door.pivot.rotation.y = door.baseRotY + door.currentAngle;
+          if (door.secondPivot && door.secondBaseRotY !== undefined) {
+            door.secondPivot.rotation.y = door.secondBaseRotY - door.currentAngle;
+          }
         }
       }
       if (
@@ -7050,9 +7053,17 @@ export class GameEngine {
       fl.light.intensity = fl.baseIntensity * (fl.steady ? 0.98 : wave > 0.72 ? 0.14 : 1.0);
     }
 
+    const setDoorAngle = (d: typeof pZone.swingingDoors[number] | undefined, angle: number) => {
+      if (!d) return;
+      d.pivot.rotation.y = d.baseRotY + angle;
+      if (d.secondPivot && d.secondBaseRotY !== undefined) {
+        d.secondPivot.rotation.y = d.secondBaseRotY - angle;
+      }
+    };
+
     // Reset dynamic door/prop/entity states per frame so scrubbing backwards/forwards is 100% deterministic
     for (const d of pZone.swingingDoors) {
-      d.pivot.rotation.y = d.baseRotY + (d.isOpen ? 1.52 : 0);
+      setDoorAngle(d, d.isOpen ? 1.52 : 0);
     }
     for (const m of pZone.nvMarks) {
       m.visible = false;
@@ -7181,12 +7192,10 @@ export class GameEngine {
     } else if (tapeId === 'tape_02') {
       // Reception lobby -> wheelchair rolls by itself across isolation corridor -> Cell 103 cot (Brass Key) -> whip-pan back down hall
       const wardDoor = pZone.swingingDoors.find((d) => d.id === 'swing_ward_corridor');
-      if (wardDoor) {
-        wardDoor.pivot.rotation.y = wardDoor.baseRotY + Math.min(1.5, t * 0.48);
-      }
+      setDoorAngle(wardDoor, Math.min(1.5, t * 0.48));
       const cell103 = pZone.swingingDoors.find((d) => d.id === 'swing_cell_103');
       if (cell103 && t >= 5.5) {
-        cell103.pivot.rotation.y = cell103.baseRotY + Math.min(1.48, (t - 5.5) * 0.58);
+        setDoorAngle(cell103, Math.min(1.48, (t - 5.5) * 0.58));
       }
       const chair = pZone.displaceableProps[0];
       if (chair) {
@@ -7244,9 +7253,9 @@ export class GameEngine {
       spotIntensity = 2.6;
       fillIntensity = 0.7;
       const wardDoor = pZone.swingingDoors.find((d) => d.id === 'swing_ward_corridor');
-      if (wardDoor) wardDoor.pivot.rotation.y = wardDoor.baseRotY + 1.45;
+      setDoorAngle(wardDoor, 1.45);
       const cell104 = pZone.swingingDoors.find((d) => d.id === 'swing_cell_104');
-      if (cell104) cell104.pivot.rotation.y = cell104.baseRotY + 1.15;
+      setDoorAngle(cell104, 1.15);
 
       if (t < 8.5) {
         const u = t / 8.5;
@@ -7279,7 +7288,7 @@ export class GameEngine {
     } else if (tapeId === 'tape_04') {
       // Hydrotherapy tub hall -> pale hand silhouette pressed against cracked Observation glass -> interior IR UV relay marks (zero wall clipping)
       const obsDoor = pZone.swingingDoors.find((d) => d.id === 'swing_obs_booth');
-      if (obsDoor) obsDoor.pivot.rotation.y = obsDoor.baseRotY + 1.42;
+      setDoorAngle(obsDoor, 1.42);
 
       if (t < 8.5) {
         const u = t / 8.5;
@@ -7420,9 +7429,7 @@ export class GameEngine {
       spotIntensity = 2.8;
       fillIntensity = 0.75;
       const cryptDoor = pZone.swingingDoors.find((d) => d.id === 'swing_crypt_entrance');
-      if (cryptDoor) {
-        cryptDoor.pivot.rotation.y = cryptDoor.baseRotY + Math.min(1.48, Math.max(0, (t - 6.0) * 0.65));
-      }
+      setDoorAngle(cryptDoor, Math.min(1.48, Math.max(0, (t - 6.0) * 0.65)));
       if (pZone.cryptReliquaryLid) {
         const openU = Math.min(1, Math.max(0, (t - 10.2) / 2.0));
         pZone.cryptReliquaryLid.position.set(openU * 1.45, 0.98, -20.6);
@@ -7493,7 +7500,7 @@ export class GameEngine {
       const p04Door = pZone.swingingDoors.find((d) => d.id === 'swing_cell_p04');
       if (p04Door) {
         const rattle = t >= 4.0 && t <= 7.0 ? Math.sin(t * 28) * 0.08 : 0;
-        p04Door.pivot.rotation.y = p04Door.baseRotY + Math.max(0, Math.min(0.9, (t - 7.5) * 0.28)) + rattle;
+        setDoorAngle(p04Door, Math.max(0, Math.min(0.9, (t - 7.5) * 0.28)) + rattle);
       }
       const u = Math.min(1, prog);
       camX = -11.5 + u * 6.2;
@@ -7519,9 +7526,7 @@ export class GameEngine {
       spotIntensity = 4.2;
       fillIntensity = 0.9;
       const p03Door = pZone.swingingDoors.find((d) => d.id === 'swing_cell_p03');
-      if (p03Door) {
-        p03Door.pivot.rotation.y = p03Door.baseRotY + 1.18;
-      }
+      setDoorAngle(p03Door, 1.18);
       if (t < 8.5) {
         const u = t / 8.5;
         camX = 3.5 + u * 4.2;
@@ -7551,7 +7556,7 @@ export class GameEngine {
     } else if (tapeId === 'tape_11') {
       // Mark & Jane sweeping Second Floor Spine Corridor -> Dr. Mercer's Office -> tilted book beside sliding east bookcase
       const dirDoor = pZone.swingingDoors.find((d) => d.id === 'swing_f2_director');
-      if (dirDoor) dirDoor.pivot.rotation.y = dirDoor.baseRotY + 1.48;
+      setDoorAngle(dirDoor, 1.48);
       if (pZone.secretLabBookshelf) {
         const slideU = Math.min(1, Math.max(0, (t - 9.5) / 3.2));
         pZone.secretLabBookshelf.position.z = -13.0 + slideU * 2.4;

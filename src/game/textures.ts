@@ -15,6 +15,9 @@ export interface ProceduralTextureSet {
   ashlarStone: THREE.CanvasTexture;
   slateRoof: THREE.CanvasTexture;
   agedBrick: THREE.CanvasTexture;
+  ceilingAcousticTile: THREE.CanvasTexture;
+  ceilingConcreteSlab: THREE.CanvasTexture;
+  ceilingWoodPlank: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -401,6 +404,135 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const agedBrick = finalizeTexture(brickC, 2, 3, maxAnisotropy);
 
+  // 15. Stained Suspended 2x2 Acoustic Ceiling Tiles (Clinical / Admin Wings)
+  const [acC, acCtx] = makeCanvas(512, 512);
+  acCtx.fillStyle = '#7c7b74';
+  acCtx.fillRect(0, 0, 512, 512);
+  const acCells = 4;
+  const acSize = 512 / acCells;
+  for (let r = 0; r < acCells; r++) {
+    for (let c = 0; c < acCells; c++) {
+      const tx = c * acSize;
+      const ty = r * acSize;
+      const tone = 114 + ((r * 19 + c * 31) % 24);
+      acCtx.fillStyle = `rgb(${tone + 2},${tone + 1},${tone - 5})`;
+      acCtx.fillRect(tx + 3, ty + 3, acSize - 6, acSize - 6);
+      // Subtle acoustic fiber stipple & pinholes inside each tile
+      for (let p = 0; p < 220; p++) {
+        const pv = 48 + Math.floor(Math.random() * 68);
+        acCtx.fillStyle = `rgba(${pv},${pv},${pv - 4},0.48)`;
+        acCtx.fillRect(
+          tx + 5 + Math.random() * (acSize - 10),
+          ty + 5 + Math.random() * (acSize - 10),
+          1.6,
+          1.6
+        );
+      }
+      // Subtle edge grime shadow against T-bar grid
+      acCtx.strokeStyle = 'rgba(28,28,26,0.45)';
+      acCtx.lineWidth = 2;
+      acCtx.strokeRect(tx + 4, ty + 4, acSize - 8, acSize - 8);
+    }
+  }
+  // Moisture leak rings across a few acoustic tiles
+  for (let w = 0; w < 5; w++) {
+    const wx = 48 + Math.random() * 416;
+    const wy = 48 + Math.random() * 416;
+    const wr = 24 + Math.random() * 42;
+    const wGrad = acCtx.createRadialGradient(wx, wy, wr * 0.2, wx, wy, wr);
+    wGrad.addColorStop(0, 'rgba(64,58,42,0.22)');
+    wGrad.addColorStop(0.75, 'rgba(54,48,34,0.34)');
+    wGrad.addColorStop(1, 'rgba(42,38,28,0)');
+    acCtx.fillStyle = wGrad;
+    acCtx.beginPath();
+    acCtx.arc(wx, wy, wr, 0, Math.PI * 2);
+    acCtx.fill();
+  }
+  // Darkened metal T-bar suspension grid
+  acCtx.fillStyle = '#2d2f2e';
+  for (let g = 0; g < acCells; g++) {
+    const pos = g * acSize;
+    acCtx.fillRect(pos, 0, 5, 512);
+    acCtx.fillRect(0, pos, 512, 5);
+  }
+  const ceilingAcousticTile = finalizeTexture(acC, 1, 1, maxAnisotropy);
+
+  // 16. Damp Board-Formed Concrete Slab Ceiling (Detention, Hydrotherapy, Sub-Basement, Crypt, Vault)
+  const [ccC, ccCtx] = makeCanvas(512, 512);
+  ccCtx.fillStyle = '#47494a';
+  ccCtx.fillRect(0, 0, 512, 512);
+  for (let r = 0; r < 4; r++) {
+    const y = r * 128;
+    const base = 66 + ((r * 13) % 14);
+    ccCtx.fillStyle = `rgb(${base},${base + 2},${base + 3})`;
+    ccCtx.fillRect(0, y + 2, 512, 124);
+    ccCtx.fillStyle = 'rgba(18,20,22,0.65)';
+    ccCtx.fillRect(0, y, 512, 3);
+  }
+  for (let c = 0; c < 2; c++) {
+    ccCtx.fillStyle = 'rgba(20,22,24,0.58)';
+    ccCtx.fillRect(c * 256, 0, 3, 512);
+  }
+  for (let i = 0; i < 5500; i++) {
+    const v = 32 + Math.floor(Math.random() * 68);
+    ccCtx.fillStyle = `rgba(${v},${v + 1},${v + 2},0.34)`;
+    ccCtx.fillRect(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 2, 2);
+  }
+  for (let m = 0; m < 10; m++) {
+    const mx = Math.random() * 512;
+    const my = Math.random() * 512;
+    const mr = 28 + Math.random() * 64;
+    const mGrad = ccCtx.createRadialGradient(mx, my, 4, mx, my, mr);
+    mGrad.addColorStop(0, 'rgba(16,18,18,0.45)');
+    mGrad.addColorStop(1, 'rgba(16,18,18,0)');
+    ccCtx.fillStyle = mGrad;
+    ccCtx.beginPath();
+    ccCtx.arc(mx, my, mr, 0, Math.PI * 2);
+    ccCtx.fill();
+  }
+  ccCtx.strokeStyle = 'rgba(18,18,18,0.5)';
+  ccCtx.lineWidth = 1.2;
+  for (let k = 0; k < 6; k++) {
+    let kx = Math.random() * 512;
+    let ky = Math.random() * 512;
+    ccCtx.beginPath();
+    ccCtx.moveTo(kx, ky);
+    for (let s = 0; s < 8; s++) {
+      kx += (Math.random() - 0.5) * 38;
+      ky += (Math.random() - 0.5) * 38;
+      ccCtx.lineTo(kx, ky);
+    }
+    ccCtx.stroke();
+  }
+  const ceilingConcreteSlab = finalizeTexture(ccC, 1, 1, maxAnisotropy);
+
+  // 17. Aged Timber Plank & Joist Ceiling (Attic & Boathouse)
+  const [cwC, cwCtx] = makeCanvas(512, 512);
+  cwCtx.fillStyle = '#312b25';
+  cwCtx.fillRect(0, 0, 512, 512);
+  const plankCount = 12;
+  const plankH = 512 / plankCount;
+  for (let p = 0; p < plankCount; p++) {
+    const y = p * plankH;
+    const base = 54 + ((p * 17) % 24);
+    cwCtx.fillStyle = `rgb(${base + 6},${base},${base - 6})`;
+    cwCtx.fillRect(0, y + 1.5, 512, plankH - 3);
+    for (let g = 0; g < 36; g++) {
+      const gv = base - 16 + Math.floor(Math.random() * 24);
+      cwCtx.fillStyle = `rgba(${gv + 4},${gv},${gv - 4},0.48)`;
+      cwCtx.fillRect(0, y + 2 + Math.random() * (plankH - 4), 512, 1.5);
+    }
+    cwCtx.fillStyle = '#14110e';
+    cwCtx.fillRect(0, y, 512, 2.5);
+  }
+  // Subtle cross purlin / butt-joint seams
+  cwCtx.fillStyle = 'rgba(18,15,12,0.72)';
+  for (let p = 0; p < plankCount; p++) {
+    const jx = ((p * 193 + 90) % 440) + 32;
+    cwCtx.fillRect(jx, p * plankH, 2.5, plankH);
+  }
+  const ceilingWoodPlank = finalizeTexture(cwC, 1, 1, maxAnisotropy);
+
   return {
     plasterWall,
     linoleumFloor,
@@ -416,6 +548,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     ashlarStone,
     slateRoof,
     agedBrick,
+    ceilingAcousticTile,
+    ceilingConcreteSlab,
+    ceilingWoodPlank,
     dispose: () => {
       plasterWall.dispose();
       linoleumFloor.dispose();
@@ -431,6 +566,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       ashlarStone.dispose();
       slateRoof.dispose();
       agedBrick.dispose();
+      ceilingAcousticTile.dispose();
+      ceilingConcreteSlab.dispose();
+      ceilingWoodPlank.dispose();
     },
   };
 }
